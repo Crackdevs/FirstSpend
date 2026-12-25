@@ -1,0 +1,22 @@
+{
+  "asset": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+  "source": "https://horizon.stellar.org/operations",
+  "collectedUTC": "2026-12-25T05:04:28.603656+00:00",
+  "pages": 145,
+  "page_size": 200,
+  "lookahead_ledgers": 10,
+  "first_complete_ledger": 66176610,
+  "head_exclusive": 66176699,
+  "claim_ledger_max": 66176688,
+  "first_eligible_time": "2026-12-25T04:54:45Z",
+  "last_eligible_time": "2026-12-25T05:01:15Z",
+  "last_followup_time": "2026-12-25T05:02:05Z",
+  "successful_operations_in_complete_ledgers": 28606,
+  "direct_USDC_payment_operations_in_complete_ledgers": 189,
+  "eligible_claim_operations_any_asset": 30,
+  "eligible_claim_operations_USDC": 0,
+  "median_USDC_claim": null,
+  "USDC_claims_with_later_direct_payment_within_window": 0,
+  "USDC_claims_with_later_direct_payment_in_same_transaction": 0,
+  "immediate_onward_rate": null
+}

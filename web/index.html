@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f4ee">
+<title>FirstSpend · Pay from a pending payout</title>
+<link rel="icon" href="mark.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<a class="brand" href="#checkout" aria-label="FirstSpend recorded checkout"><img src="mark.svg" width="32" height="32" alt="">FirstSpend</a>
+<nav aria-label="Workspace" id="nav" class="headtools"></nav>
+</header>
+<main id="app"><p>Opening checkout…</p></main>
+<dialog id="pop" aria-labelledby="heading"><button aria-label="Close" class="close" data-act="close">×</button><section id="content"></section></dialog>
+<div role="status" aria-live="polite" id="flash"></div>
+<noscript>JavaScript is required to review the checkout.</noscript>
+<script src="vendor/stellar-sdk.min.js"></script>
+<script src="verify.js"></script>
+<script src="wallet.js"></script>
+<script src="record.js"></script>
+<script src="demo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

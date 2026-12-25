@@ -1,0 +1,1119 @@
+'use strict';
+const offline = location.protocol === 'file:';
+const $ = (id) => document.getElementById(id);
+const app = $('app');
+const now = () => Math.floor(Date.now() / 1000);
+const escapeText = (s) =>
+  String(s ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+const short = (s, n = 7) => (s ? `${s.slice(0, n)}…${s.slice(-n)}` : '—');
+const ref = (id) => 'CM-' + id.slice(0, 8).toUpperCase();
+const linkTo = (id) => location.origin + location.pathname + '#pay/' + id;
+const num = (n) =>
+  Number(n)
+    .toFixed(7)
+    .replace(/(\.\d{2}.*?)0+$/, '$1');
+const units = (n) => num(n) + ' DEMO';
+const timeText = (t) =>
+  new Date(1000 * t).toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+const svg = (d) =>
+  `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+const arrow = svg('M3 12h18m-7-7 7 7-7 7');
+const shield = svg('M12 2 4 5v6q0 6 8 11 8-5 8-11V5Z M8.5 12l2.5 2.5 4.5-5');
+const replay = svg('M3 4v6h6M3 10a9 9 0 1 1 2 8');
+const check = svg('M3 12l6 6 12-13');
+const button = (act, label, cls = '', val = '') =>
+  `<button type="button" class="${cls}" data-act="${act}" data-val="${escapeText(val)}">${label}</button>`;
+const primary = (act, label, val) => button(act, label + arrow, 'primary', val);
+const under = (s) => `<div class="under">${s}</div>`;
+const minor = (s) => `<p class="minor">${s}</p>`;
+const infoLine = (name, txt) => `<p class="infoLine"><b>${name}</b><code>${escapeText(txt)}</code></p>`;
+const row = (name, val, cls = '') =>
+  `<div class="row ${cls}"><span>${name}</span><strong>${val}</strong></div>`;
+const intro = (title, desc = '') =>
+  `<h2 id="title" tabindex="-1">${title}</h2>${desc ? `<p class="lede">${desc}</p>` : ''}`;
+const horizon = 'https://horizon-testnet.stellar.org/transactions/';
+const proofLink = (hash, label = 'Open on Stellar') =>
+  `<a class="proof" href="${horizon}${escapeText(hash)}" target="_blank" rel="noreferrer">${label} ↗</a>`;
+const stamp = (msg, cls = '') => `<div class="stamp ${cls}">${msg}</div>`;
+const get = (key, def = null, session = false) => {
+  try {
+    return JSON.parse((session ? sessionStorage : localStorage).getItem('fs2:' + key)) ?? def;
+  } catch {
+    return def;
+  }
+};
+function save(key, value, session = false) {
+  try {
+    (session ? sessionStorage : localStorage).setItem('fs2:' + key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+const nonce = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, '0')).join(
+    '',
+  );
+function merchantToken() {
+  // A checkout opened with rel=noopener must not inherit the issuing desk.
+  let token = get('merchant', null, true);
+  if (!token) {
+    token = get('merchant') || nonce();
+    if (!save('merchant', token, true))
+      throw Error('Allow session storage to create and revisit merchant invoices.');
+    save('merchant', null);
+  }
+  return token;
+}
+const orderPattern = /^[a-f0-9]{32}$/;
+const hashPattern = /^[a-f0-9]{64}$/;
+const localURL = ['127.0.0.1', 'localhost'].includes(location.hostname);
+const draftKey = (id) => 'wallet:' + id;
+const asPrice = (val) => {
+  const input = val.trim();
+  if (!/^(?:0|[1-9][0-9]?)(?:\.\d{1,2})?$/.test(input) || Number(input) <= 0 || Number(input) > 50)
+    throw Error('Enter 0.01 to 50.00 DEMO with up to two decimal places.');
+  return num(input);
+};
+const ledgerFee = (r) => `${r.fee} stroops`;
+const pendingKey = (id) => 'waiting:' + id;
+const orderName = (order) => `${ref(order.id)} · ${units(order.amount)}`;
+const latest = (o) => o.attempts.at(-1);
+let active = null,
+  wallet = null,
+  quote = null,
+  cap = null,
+  buyer = null,
+  page = '',
+  busy = false,
+  currentOrders = [],
+  refreshTimer,
+  noticeTimer,
+  epoch = 0,
+  pollTimer;
+function notice(message) {
+  $('flash').textContent = message;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => ($('flash').textContent = ''), 3900);
+}
+function dialog(title, body) {
+  $('content').innerHTML = `<h2 id="heading">${title}</h2>${body}`;
+  if (!$('pop').open) $('pop').showModal();
+  $('pop').scrollTop = 0;
+}
+const closeDialog = () => $('pop').close();
+async function api(action, params = {}) {
+  if (offline)
+    throw Error('This file contains the recorded walkthrough. Launch the local server for Testnet.');
+  const resp = await fetch('/api/' + action, {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', 'X-FirstSpend': 'demo' },
+    body: JSON.stringify(params),
+    signal: AbortSignal.timeout(155000),
+  });
+  const data = await resp.json();
+  if (!resp.ok)
+    throw Object.assign(new Error(data.error || 'Unable to check this invoice.'), {
+      status: resp.status,
+    });
+  return data;
+}
+function problem(error) {
+  const message = escapeText(error.message || 'Please try again.');
+  if ($('pop').open) {
+    const el = document.createElement('p');
+    el.className = 'inline-error';
+    el.setAttribute('role', 'alert');
+    el.textContent = error.message;
+    $('content').querySelector('.inline-error')?.remove();
+    $('content').append(el);
+    return;
+  }
+  if (page === 'pay' && !$('stage')) {
+    app.innerHTML =
+      '<section class="sheet paper"><h1>Invoice unavailable</h1><p>' +
+      message +
+      '</p>' +
+      primary('refresh', 'Check again') +
+      '<div class="center"><a href="#checkout">Recorded checkout</a></div></section>';
+  } else if ($('stage')?.dataset.busy === 'true') {
+    stage(
+      intro('Checkout paused.', message) +
+        primary('refresh', 'Return to invoice') +
+        under(button('history', 'View payment history')),
+    );
+  } else dialog('One more thing', `<p>${message}</p>` + primary('close', 'Go back'));
+}
+function setBusy(v) {
+  busy = v;
+  document.body.classList.toggle('busy', v);
+  $('app').setAttribute('aria-busy', String(v));
+}
+async function safely(fn) {
+  if (busy) return;
+  setBusy(true);
+  const before = location.hash;
+  try {
+    await fn();
+  } catch (e) {
+    problem(e);
+  } finally {
+    setBusy(false);
+    if (before !== location.hash) await route();
+  }
+}
+function nav(current) {
+  $('nav').innerHTML =
+    `<a href="#merchant" ${current === 'merchant' ? 'aria-current="page"' : ''}>Merchant</a><a href="#receipts" ${current === 'receipts' ? 'aria-current="page"' : ''}>Receipts</a>` +
+    (current === 'checkout'
+      ? button('live', 'Try live ↗', 'live')
+      : `<a class="live" href="#checkout">Replay</a>`);
+}
+function ticket() {
+  app.className = '';
+  app.innerHTML = `<article class="ticket"><section class="left">
+ <div class="meta"><span id="ref"></span><svg viewBox="0 0 30 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 18h24M1 21h28M4 15a11 9 0 0 1 22 0q-9 0-12-2T4 15ZM15 0v3M5 2l2 3m18-3-2 3"/></svg></div>
+ <h1 id="shop"></h1><div class="amount" id="amount"></div><img class="scene" alt="" src="cedar.svg">
+ </section><div class="seam"></div><section class="right" id="stage" aria-live="polite"></section></article><div class="tools" id="tools"></div>`;
+  $('ref').textContent = 'INVOICE  /  ' + ref(active.id);
+  $('amount').innerHTML = `${num(active.amount)} <small>DEMO</small>`;
+}
+function stage(html, more = '', done = false, running = false) {
+  const demo = page === 'checkout';
+  if (!$('stage')) ticket();
+  $('shop').textContent = done ? 'Paid Cedar Market' : 'Pay Cedar Market';
+  $('stage').dataset.busy = String(running);
+  $('stage').innerHTML = `<div class="fade">${html}</div>`;
+  $('tools').innerHTML =
+    (demo
+      ? `<span class="sticker">${replay}Stellar Testnet replay · No funds move</span>`
+      : `<span class="sticker live">Stellar Testnet · DEMO has no cash value</span>`) +
+    `<div class="sidegroup">${more}${button('about', demo ? 'How it works' : 'Invoice details', 'side')}</div>`;
+  if (!running && $('title') && document.activeElement === document.body)
+    $('title').focus({ preventScroll: true });
+  if (scrollY > 35) window.scrollTo(0, 0);
+}
+function progress(title, desc, n) {
+  stage(
+    stamp('Stellar Testnet') +
+      intro(title, desc) +
+      `<div class="flow" aria-hidden="true">${[0, 1, 2, 3].map((i) => `<i class="${i === n ? 'run' : i < n ? 'done' : ''}"></i>`).join('')}</div>` +
+      minor(
+        [
+          'Creating a disposable account',
+          'Checking the invoice and payout',
+          'Checking the signature',
+          'Waiting for ledger confirmation',
+        ][n],
+      ),
+    '',
+    false,
+    true,
+  );
+}
+function recordOrder(o) {
+  if (!orderPattern.test(o.id)) return;
+  const ids = get('visited', []).filter((x) => x !== o.id);
+  save('visited', [o.id, ...ids].slice(0, 30));
+  save('order:' + o.id, o);
+}
+function details(order) {
+  return (
+    infoLine('Invoice reference', order.id) +
+    infoLine('Cedar Market · receiving account', order.shop) +
+    infoLine('Asset', 'DEMO:' + order.issuer) +
+    (order.expires ? minor('Expires ' + timeText(order.expires)) : '')
+  );
+}
+function terms() {
+  if (page === 'checkout')
+    return dialog(
+      'Spend it while it’s pending.',
+      `<p>FirstSpend claims a pending Stellar payout and pays the merchant in one transaction. If the payment fails, Stellar rolls back the claim.</p><p>This walkthrough uses recorded transactions on Stellar Testnet. DEMO has no cash value. No keys are created here.</p><p>The sponsor pays the network fee, even when the payment fails. The demo sets up liquidity at a test price.</p>` +
+        (offline && location.protocol === 'https:'
+          ? '<div class="actions"><a href="FirstSpend.mp4" target="_blank" rel="noreferrer">Watch the 58s walkthrough ↗</a><a href="proof-v2.json" target="_blank" rel="noreferrer">Public evidence ↗</a></div>'
+          : '') +
+        primary('proof', 'See both attempts') +
+        under(button('live', 'Try a live checkout')),
+    );
+  dialog(
+    'Invoice details',
+    `<p>${escapeText(orderName(active))}</p>` +
+      details(active) +
+      (buyer
+        ? infoLine('Buyer', buyer.info.buyer) +
+          infoLine('Claim ID', buyer.info.claim || 'Waiting for external payout') +
+          (hashPattern.test(buyer.info.origin) ? proofLink(buyer.info.origin, 'Wallet setup') : '')
+        : '') +
+      (quote ? infoLine('Transaction hash', quote.hash) : '') +
+      `<p>Only valueless Testnet tokens move. The server provides the shop, issuer, test offer and fee sponsor. The buyer signs in this browser.</p>` +
+      (buyer && !get(pendingKey(active.id))
+        ? button('forget', 'Remove disposable wallet', 'quiet')
+        : ''),
+  );
+}
+function conversion() {
+  const price = quote?.cost || '0.12';
+  dialog(
+    'Where does the ' + num(price) + ' go?',
+    `<p>${units(price)} buys 0.60 XLM for your wallet at this Testnet quote. The sponsor pays the separate network fee.</p><hr>` +
+      row('Reserved to hold DEMO', '0.50 XLM') +
+      row('Available to use', '0.10 XLM') +
+      `<p>Stellar requires a trustline to hold your change. It ties up 0.50 XLM in this example. The remaining 0.10 XLM is a buffer.</p><p>The demo supplies the offer. Live checkout reads the direct route from Stellar. The conversion is skipped if the buyer has enough XLM or uses the whole payout.</p>` +
+      primary('close', 'Back to receipt'),
+  );
+}
+function payment(review = false) {
+  const demo = page === 'checkout',
+    info = buyer.info,
+    invoice = active.amount;
+  const converting = cap !== null,
+    test = cap === '0.10';
+  const estimated = Number(info.total) - Number(invoice) - Number(quote.cost),
+    minimum = Number(info.total) - Number(invoice) - Number(cap);
+  const previous = latest(active);
+  const retry =
+    converting && previous?.claim === info.claim && previous.code === 'op_over_source_max' && !test;
+  const price = converting
+    ? `<div class="breakdown">Buy 0.60 XLM ${button('conversion', 'i', 'hint').replace('<button', '<button aria-label="Why buy 0.60 XLM?"')}<strong>−${units(quote.cost)}</strong></div>`
+    : '';
+  let content;
+  if (!review) {
+    content =
+      intro(
+        'Your payout covers it.',
+        `Pay straight from your pending ${Number(info.total)} DEMO. No XLM top-up needed.`,
+      ) +
+      row('Pending payout', units(info.total)) +
+      row('Cedar Market', '−' + units(invoice)) +
+      price +
+      row(converting ? 'Estimated change' : 'Change in wallet', units(estimated), 'total') +
+      minor(
+        converting
+          ? `Minimum change at your limit &nbsp;<b>${units(minimum)}</b>`
+          : info.funded
+            ? 'Your wallet already covers the reserve.'
+            : 'You’re using the full payout. No conversion needed.',
+      ) +
+      primary('review', 'Review payment') +
+      under(shield + 'If payment fails, your payout stays claimable.');
+    if (!demo && wallet && !wallet.persistent)
+      content += minor('Keep this tab open. This browser couldn’t save the disposable signing key.');
+  } else {
+    const description = test
+      ? 'This is a real Testnet attempt. The current quote exceeds your limit. If the price falls enough before settlement, the shop will be paid.'
+      : retry
+        ? 'You’re reviewing the same claim with a new conversion limit. Check the quote before you approve.'
+        : `You’ll use your ${units(info.total)} payout once. The shop receives exactly ${units(invoice)} if the payment goes through.`;
+    content =
+      (test ? stamp('Intentional failure test', 'warning') : '') +
+      intro(
+        test ? 'Test your price limit.' : retry ? 'Same payout. Higher limit.' : 'Review your payment.',
+        description,
+      ) +
+      row('Cedar Market', units(invoice)) +
+      price +
+      (converting ? row('Conversion limit', (retry ? `${previous.cap} → ` : '') + units(cap)) : '') +
+      row('Network fee', 'Paid by sponsor') +
+      (test
+        ? minor('The quote exceeds your limit. The shop should receive zero.')
+        : row(converting ? 'Minimum change' : 'You keep', units(minimum), 'total') +
+          (converting ? minor(`At this quote you’ll keep ${units(estimated)}.`) : '')) +
+      (demo
+        ? ''
+        : `<details><summary>Payment details · ${quote.operations.length} operations</summary>${minor(`Quote expires ${timeText(quote.expires)}. This transaction binds the invoice amount, merchant, asset and expiry.`)}${infoLine('Signed reference', active.id)}${infoLine('Claim', info.claim)}${infoLine('Merchant', active.shop)}${infoLine('Transaction hash', quote.hash)}</details>`) +
+      primary(
+        'approve',
+        demo
+          ? 'Replay payment · ' + units(invoice)
+          : test
+            ? 'Sign the failure test'
+            : 'Sign & pay ' + units(invoice),
+      ) +
+      under(button('back', 'Go back'));
+  }
+  const side = review
+    ? ''
+    : demo
+      ? button('fail', replay + ' Replay the failed attempt first', 'side')
+      : converting && Number(quote.cost) > 0.1
+        ? button('test', 'Test a lower limit', 'side')
+        : '';
+  stage(content, side);
+}
+function rejection(r) {
+  const price = r.code === 'op_over_source_max',
+    shop = r.code === 'op_no_trust' || r.code === 'op_line_full';
+  const canRetry =
+    r.claimAvailable &&
+    r.claim === buyer?.info.claim &&
+    active.status === 'open' &&
+    (page === 'checkout' || wallet);
+  const title = r.claimAvailable
+    ? `All ${Number(r.total)} DEMO stayed claimable.`
+    : 'Payment did not go through.';
+  const msg = price
+    ? `Cedar Market received nothing. The conversion exceeded your ${units(r.cap)} limit.`
+    : shop
+      ? 'The shop could not accept this asset. Ask the merchant to check its trustline.'
+      : 'Stellar rejected this payment. Check the transaction before trying again.';
+  stage(
+    stamp('Payment stopped · Ledger ' + r.ledger, 'warning') +
+      intro(title, msg) +
+      row('Cedar Market received', '0.00 DEMO') +
+      row('Payout after this attempt', r.claimAvailable ? units(r.total) : 'Unconfirmed') +
+      row('Claim reference', short(r.claim.slice(8), 6)) +
+      proofLink(r.hash, 'View failed transaction') +
+      (canRetry && price && r.cap === '0.10'
+        ? primary('retry', 'Review a 0.15 DEMO limit')
+        : primary('history', 'View payment history')) +
+      (canRetry ? under(button('leave', 'Leave payout unclaimed')) : ''),
+    page === 'checkout'
+      ? button('reset', replay + ' Start over', 'side')
+      : button('history', 'See attempts', 'side'),
+  );
+}
+function paid(r) {
+  const own = page === 'checkout' || buyer?.info.buyer === r.buyer;
+  const change = units(r.buyerTokens);
+  const retried = active.attempts.some((p) => !p.success && p.claim === r.claim);
+  stage(
+    stamp(check + 'Payment confirmed · ' + r.ledger, 'paid') +
+      intro(
+        own ? `You kept ${change}.` : 'Invoice paid.',
+        `Cedar Market received ${units(r.invoice)}${retried ? ' from the same payout that survived the earlier attempt' : ''}.`,
+      ) +
+      row('Payout claimed', units(r.total)) +
+      (r.cap ? row('Converted to 0.60 XLM', units(r.cost)) : '') +
+      row('Change in wallet', change, 'total') +
+      (r.cap
+        ? minor('Of the 0.60 XLM, 0.50 is reserved and 0.10 is available.')
+        : minor('No conversion was needed.')) +
+      primary('history', retried ? 'Compare both attempts' : 'View receipt') +
+      under('Claim ' + short(r.claim.slice(8), 6) + ' · Used once'),
+    page === 'checkout'
+      ? button('reset', replay + ' Start over', 'side')
+      : button('save', 'Save receipt', 'side', active.id),
+    true,
+  );
+}
+function recorded() {
+  active = { ...DEMO.story, attempts: [], status: 'open' };
+  buyer = { info: { total: DEMO.paid.total, claim: DEMO.paid.claim } };
+  cap = '0.15';
+  quote = { cost: DEMO.paid.cost };
+  payment();
+}
+
+// Buyer session, persistent order and recovery
+function setup() {
+  const order = active;
+  const preferred =
+    Number(order.amount) > 0.0 && Number(order.amount) <= 0.88
+      ? '1.04'
+      : Number(order.amount) > 49.84
+        ? order.amount
+        : '50.00';
+  stage(
+    stamp('Live checkout · Testnet') +
+      intro(
+        'Spend it while it’s pending.',
+        'Use a disposable wallet to claim a payout and pay Cedar Market in one transaction.',
+      ) +
+      `<form id="start"><label for="payout">Pending payout</label><div class="amountbox"><input id="payout" inputmode="decimal" autocomplete="off" maxlength="5" value="${preferred}" required><span>DEMO</span></div>
+ <div class="inline">${button('exact', 'Match the invoice', 'quiet')}${button('default', 'Use 50 DEMO', 'quiet')}</div>
+ <details id="options"><summary>Wallet and payout options</summary>
+ <label for="balance">Starting balance</label>
+ <select id="balance"><option value="basic">1.00 XLM · no spare reserve</option><option value="funded">1.60 XLM · reserve covered</option></select>
+ <label class="check"><input type="checkbox" id="external">Use an external DEMO payout</label>
+ ${minor('Create a separate Testnet claim for this buyer using the supplied command line tool.')}</details>
+ <button type="submit" class="primary">Create demo wallet ${arrow}</button></form>` +
+      under(`Testnet only · Expires ${timeText(order.expires)}`),
+    button('history', 'Payment history', 'side'),
+  );
+}
+async function start() {
+  const total = asPrice($('payout').value),
+    funded = $('balance').value === 'funded',
+    external = $('external').checked;
+  const remainder = Math.round((Number(total) - Number(active.amount)) * 100);
+  if (remainder < 0) throw Error('The payout must cover the whole invoice.');
+  if (!funded && remainder && remainder <= 15)
+    throw Error(
+      'Match the invoice, leave at least 0.16 DEMO for the reserve, or choose a funded wallet.',
+    );
+  if (!crypto.subtle) throw Error('Open this checkout over HTTPS or localhost to sign in the browser.');
+  const id = active.id,
+    key = nonce();
+  progress(
+    'Opening your wallet.',
+    'Creating a non-exportable browser key and funding disposable Stellar Testnet accounts. This can take a minute.',
+    0,
+  );
+  const w = await FSWallet.create(key);
+  let info;
+  try {
+    info = await api('start', { id, key, publicKey: w.publicKey, funded, total, external });
+  } catch (e) {
+    await FSWallet.forget(key);
+    throw e;
+  }
+  if (
+    firstSpendAddress(w.publicKey) !== info.buyer ||
+    info.total !== total ||
+    info.funded !== funded ||
+    info.shop !== active.shop ||
+    info.issuer !== active.issuer
+  )
+    throw Error('The wallet or invoice terms changed. Signing stopped.');
+  wallet = w;
+  buyer = { key, info };
+  if (!save(draftKey(id), buyer, true)) notice('Keep this tab open. Storage is unavailable.');
+  if (external) externalForm();
+  else await prepare();
+}
+function externalCommand() {
+  return `python external_payout.py --buyer ${buyer.info.buyer} --issuer ${active.issuer} --amount ${buyer.info.total}`;
+}
+function externalForm() {
+  stage(
+    stamp('Independent sender') +
+      intro(
+        'Bring a pending payout.',
+        `Create an unconditional ${units(buyer.info.total)} claim for this buyer from another account, then paste the claim ID.`,
+      ) +
+      button('command', 'Show the sender command ↗', 'quiet') +
+      `<form id="attach"><label for="claim">Stellar claim ID</label><textarea id="claim" rows="3" required spellcheck="false" maxlength="72" placeholder="00000000…"></textarea><button class="primary" type="submit">Check payout ${arrow}</button></form>` +
+      under(button('forget', 'Use a different wallet')),
+  );
+}
+async function attach() {
+  const claim = $('claim').value.trim().toLowerCase();
+  if (!/^00000000[a-f0-9]{64}$/.test(claim))
+    throw Error('Paste the complete 72-character claim ID from the sender.');
+  progress(
+    'Checking your payout.',
+    'Matching the claimant, asset, issuer, amount and release conditions.',
+    1,
+  );
+  buyer.info = await api('attach', { id: active.id, key: buyer.key, claim });
+  save(draftKey(active.id), buyer, true);
+  await prepare();
+}
+async function verify() {
+  if (!wallet || firstSpendAddress(wallet.publicKey) !== buyer.info.buyer)
+    throw Error('This wallet does not match the buyer. No signature was sent.');
+  if (page !== 'pay' || active.id !== location.hash.split('/')[1])
+    throw Error('This is no longer the selected invoice.');
+  await verifyPayment(quote, buyer.info, active, cap);
+}
+async function prepare(limit = '0.15', review = false) {
+  progress(
+    'Checking your payout.',
+    'Confirming the shop can receive DEMO and checking the current cost of holding your change.',
+    1,
+  );
+  const { info, key } = buyer;
+  cap = info.funded || info.total === active.amount ? null : limit;
+  quote = null;
+  quote = await api('prepare', { id: active.id, key, cap });
+  await verify();
+  payment(review);
+}
+async function approve() {
+  if (page === 'checkout') {
+    active.attempts = [DEMO.failed, DEMO.paid];
+    active.status = 'paid';
+    return paid(DEMO.paid);
+  }
+  if (get(pendingKey(active.id))) return pending(get(pendingKey(active.id)));
+  if (quote.expires <= now())
+    return stage(
+      intro(
+        'This quote expired.',
+        'Your wallet has not signed it. Check the current price before you continue.',
+      ) + primary('fresh', 'Get a fresh quote'),
+    );
+  progress(
+    'Checking your signature.',
+    'Rebuilding the payment in this browser and verifying the invoice reference, amount and destination.',
+    2,
+  );
+  const id = active.id,
+    hash = quote.hash;
+  await verify();
+  const signature = await FSWallet.sign(wallet, hash);
+  if (location.hash !== '#pay/' + id) throw Error('Invoice changed. No signature was submitted.');
+  if (!save(pendingKey(id), hash))
+    throw Error('Local storage is unavailable. We stopped before submitting your payment.');
+  progress(
+    'Confirming on Stellar.',
+    'Checking this transaction against the invoice. Please leave this window open.',
+    3,
+  );
+  try {
+    const r = await api('submit', { id, key: buyer.key, hash, signature });
+    if (r.pending || r.hash !== hash) return pending(hash);
+    await settled(r);
+  } catch (e) {
+    if ([400, 409, 410, 422].includes(e.status)) {
+      // A definite conflict on this submission is not a timeout. A different
+      // buyer may already own the invoice lock. Fetch that state before retry.
+      if (e.status === 409) {
+        const latestOrder = await api('order', { id }).catch(() => null);
+        if (!latestOrder)
+          return pending(
+            hash,
+            'Invoice status unavailable. Check this hash before trying again.',
+            false,
+          );
+        if (get(pendingKey(id)) === hash) save(pendingKey(id), null);
+        active = latestOrder;
+        recordOrder(active);
+        if (active.pendingHash) return pending(active.pendingHash);
+        if (active.status === 'paid') return paid(latest(active));
+      }
+      save(pendingKey(id), null);
+      return stage(
+        intro('Payment paused.', escapeText(e.message)) +
+          primary('refresh', 'Check invoice status') +
+          proofLink(hash, 'Inspect original hash'),
+      );
+    }
+    return reconcile(hash);
+  }
+}
+async function settled(r) {
+  if (r.orderId !== active.id || r.invoice !== active.amount)
+    throw Error('Receipt does not match this invoice.');
+  const id = active.id;
+  if (get(pendingKey(id)) === r.hash) save(pendingKey(id), null);
+  if (!active.attempts.some((a) => a.hash === r.hash)) active.attempts.push(r);
+  active.pendingHash = null;
+  active.status = r.success ? 'paid' : 'open';
+  recordOrder(active);
+  quote = null;
+  if (r.success) paid(r);
+  else rejection(r);
+}
+function pending(hash, text = '', wait = true) {
+  stage(
+    stamp('Pending · No second signature') +
+      intro(
+        'Checking settlement.',
+        text ||
+          'The network has not confirmed this payment yet. Check the original transaction before taking another action.',
+      ) +
+      infoLine('Original transaction', hash) +
+      proofLink(hash) +
+      primary('reconcile', 'Check status', hash) +
+      under(button('history', 'View payment history')),
+  );
+  clearTimeout(pollTimer);
+  const id = active.id;
+  if (wait)
+    pollTimer = setTimeout(() => {
+      if (!busy && page === 'pay' && active?.id === id && !$('pop').open)
+        safely(() => reconcile(hash, false));
+    }, 6500);
+}
+async function reconcile(hash, wait = true) {
+  const id = active.id;
+  clearTimeout(pollTimer);
+  progress(
+    'Checking the original payment.',
+    'Reading the transaction hash without submitting another payment.',
+    3,
+  );
+  let r;
+  try {
+    r = await api('reconcile', { id, hash });
+  } catch (e) {
+    if (e.status === 409 || e.status === 410) {
+      const fresh = await api('order', { id }).catch(() => null);
+      if (fresh?.status === 'paid' || fresh?.pendingHash) {
+        active = fresh;
+        recordOrder(fresh);
+        if (fresh.status === 'paid') {
+          save(pendingKey(id), null);
+          return paid(latest(fresh));
+        }
+        return pending(fresh.pendingHash);
+      }
+      return pending(
+        hash,
+        'The server has no confirmed record for this hash. Keep the reference and check Stellar. The app will not resubmit it.',
+        false,
+      );
+    }
+    return pending(
+      hash,
+      'The network check failed. Keep this hash and check again when connected.',
+      false,
+    );
+  }
+  if (r.pending || r.hash !== hash) return pending(hash, '', wait);
+  return settled(r);
+}
+async function loadBuyer(id, turn) {
+  if (offline) return explainLive();
+  const order = await api('order', { id });
+  if (turn !== epoch) return;
+  if (order.id !== id) throw Error('Invoice reference changed.');
+  active = order;
+  recordOrder(order);
+  buyer = get(draftKey(id), null, true);
+  const remembered = get(pendingKey(id));
+  if (remembered && active.attempts.some((a) => a.hash === remembered)) save(pendingKey(id), null);
+  if (order.status === 'paid') {
+    save(pendingKey(id), null);
+    return paid(latest(order));
+  }
+  // Restore the non-exportable key before reconciliation so a confirmed price
+  // rejection during reload can offer its original buyer a safe retry.
+  if (buyer) wallet = await FSWallet.load(buyer.key);
+  if (order.pendingHash || get(pendingKey(id))) return reconcile(order.pendingHash || remembered);
+  if (order.status === 'expired')
+    return stage(
+      intro(
+        'This invoice expired.',
+        order.stale
+          ? 'The demo issuer changed after a server restart. Ask Cedar Market for a new invoice.'
+          : 'Ask the merchant for a new payment link.',
+      ) + primary('history', 'See payment history'),
+    );
+  if (!buyer) return setup();
+  if (!wallet)
+    return stage(
+      intro(
+        'This wallet is unavailable.',
+        'The original signing key was removed or expired. Check your invoice history before creating a different Testnet wallet.',
+      ) +
+        primary('history', 'Check payment history') +
+        under(button('forget', 'Remove wallet reference')),
+    );
+  if (!buyer.info.claim) return externalForm();
+  const last = latest(order);
+  if (last && last.claim === buyer.info.claim) return rejection(last);
+  await prepare();
+}
+async function forget() {
+  const ref = buyer;
+  if (!ref || get(pendingKey(active.id)))
+    throw Error('Resolve pending payments before removing a wallet.');
+  await FSWallet.forget(ref.key);
+  save(draftKey(active.id), null, true);
+  buyer = wallet = quote = null;
+  closeDialog();
+  await loadBuyer(active.id, epoch);
+}
+function explainLive() {
+  dialog(
+    'Open the live checkout.',
+    `<p><a href="https://github.com/Crackdevs/FirstSpend" target="_blank" rel="noreferrer">Get FirstSpend on GitHub ↗</a> and start its local Testnet server with Python 3.11 or newer.</p><pre>python run.py</pre>
+ <a class="primary" href="http://127.0.0.1:18479/" target="_blank" rel="noreferrer">Open local checkout ${arrow}</a><p>No wallet extension or real funds are needed. This single file plays back recorded transactions.</p>`,
+  );
+}
+function amountForm() {
+  return `<section class="paper"><h2>Create an invoice</h2><p>Set the amount once. Your buyer gets a link with fixed terms.</p><form id="issue"><label for="due">Amount due</label><div class="amountbox"><input id="due" required value="35.00" maxlength="5" inputmode="decimal" autocomplete="off"><span>DEMO</span></div><button type="submit" class="primary">Create invoice ${arrow}</button></form>
+ <div class="center">${button('pair', 'Create two at this price', 'quiet')}</div><div class="divider"></div>
+ ${stamp('Try the demo')}<p>Issue two equal bills. Pay one in another tab. Only its matching reference should settle.</p>
+ ${button('small', 'Try a 0.80 DEMO bill', 'quiet')}</section>`;
+}
+function status(o) {
+  return {
+    expired: 'Expired',
+    open: o.attempts.length ? 'Unpaid · attempt failed' : 'Unpaid',
+    paid: 'Paid',
+    pending: 'Checking',
+  }[o.status];
+}
+function orderCard(o, merchant = true) {
+  const canPay = o.status === 'open';
+  const id = o.id;
+  const detail = canPay
+    ? 'Expires ' + timeText(o.expires)
+    : o.status === 'paid'
+      ? 'Ledger ' + latest(o).ledger
+      : o.stale
+        ? 'Previous demo session'
+        : timeText(o.expires);
+  return `<article class="orderItem"><div class="row"><strong>${units(o.amount)}</strong><b class="${o.status === 'paid' ? 'ok' : 'open'}">${status(o)}</b></div>
+ <p class="minor">${ref(id)} &nbsp; · &nbsp; ${detail}</p>
+ <div class="actions">${canPay ? `<a class="outline" href="#pay/${id}" ${merchant ? 'target="_blank" rel="noopener"' : ''}>${merchant ? 'Open checkout ↗' : 'Continue'}</a>${merchant ? button('share', 'Link & QR', '', id) : ''}` : ''}
+ ${button('history', o.status === 'paid' ? 'View receipt' : 'Details', '', id)}
+ ${o.attempts.length || o.pendingHash ? button('verify', 'Verify on Stellar', '', id) : ''}</div></article>`;
+}
+const fromCache = (id) =>
+  active?.id === id ? active : currentOrders.find((o) => o.id === id) || get('order:' + id);
+const empty = `<p class="callout">New invoices will appear here with their own payment link and reference.</p>`;
+async function refreshOrders(silent = false) {
+  const results = await api('orders', { merchant: merchantToken() });
+  if (page !== 'merchant' || !$('orders')) return;
+  const changed = JSON.stringify(currentOrders) !== JSON.stringify(results.orders);
+  currentOrders = results.orders;
+  if (changed || !silent) {
+    $('orders').innerHTML = currentOrders.map((o) => orderCard(o)).join('') || empty;
+    $('count').textContent = `Invoices (${currentOrders.length})`;
+  }
+  $('sync').textContent = 'Updated ' + new Date().toLocaleTimeString();
+}
+function merchantBanner(description) {
+  return `<div class="shop-banner"><div>${stamp(offline ? 'Merchant · Recorded Testnet' : 'Merchant · Stellar Testnet')}<h1>Cedar Market</h1><p>${description}</p></div><img alt="" src="cedar.svg"></div>`;
+}
+function recordedMerchant() {
+  const sample = DEMO.story;
+  app.innerHTML =
+    merchantBanner('Two matching prices. One paid invoice.') +
+    `<div class="columns"><section class="paper"><h2>Payment confirmed</h2><p>One claim survived the first attempt and paid only the selected invoice on retry.</p>
+    ${row('Paid to the shop', units(sample.amount), 'total')}
+    ${primary('proof', 'Compare both attempts')}
+    ${under(button('live', 'Run it on Testnet ↗'))}</section>
+    <section class="paper"><h2>Recorded order book</h2><p>These are the two 35 DEMO bills at capture time.</p>
+    <article class="orderItem">${row(ref(sample.id), '35.00 DEMO')}<strong class="ok">Paid · Ledger ${DEMO.paid.ledger}</strong>
+    ${proofLink(DEMO.paid.hash, 'See the payment')}</article>
+    <article class="orderItem">${row(ref(DEMO.other), '35.00 DEMO')}<strong class="open">Unpaid at capture</strong>
+    ${minor('The local order book records this state. No transaction was submitted for this bill.')}</article></section></div>`;
+}
+async function merchant() {
+  app.className = 'workspace';
+  if (offline) return recordedMerchant();
+  app.innerHTML =
+    merchantBanner('Collect a payment and verify it directly on Stellar.') +
+    `
+ <div class="columns">${amountForm()}<div class="paper"><div class="access"><h2 id="count">Invoices</h2>${button('reloadOrders', 'Refresh')}</div><p id="sync" class="minor" role="status">Opening your invoices…</p><div id="orders"></div></div></div>` +
+    minor(
+      'Links last one hour. Keep this tab for your invoice list. Individual links and receipts survive a refresh.',
+    );
+  await refreshOrders();
+  refreshTimer = setInterval(() => {
+    if (!busy && page === 'merchant' && !document.hidden)
+      refreshOrders(true).catch(() => {
+        if ($('sync')) $('sync').textContent = 'Offline · Refresh to check the latest status.';
+      });
+  }, 4500);
+}
+async function issue(count) {
+  const amount = asPrice($('due').value);
+  for (let i = 0; i < count; i++) await api('issue', { merchant: merchantToken(), amount });
+  await refreshOrders();
+  notice(count === 1 ? 'Invoice created' : 'Two invoices created with distinct references');
+}
+function share(id) {
+  const o = fromCache(id);
+  dialog(
+    'Share this invoice',
+    `<p>${orderName(o)}</p><img class="qr" src="/api/qr/${id}" alt="QR code for this invoice"><code class="copytext">${escapeText(linkTo(id))}</code>` +
+      minor(
+        localURL
+          ? 'Local link · Open in a second tab or browser on this computer. Phone scanning requires the same HTTPS checkout host.'
+          : 'The QR code opens this invoice on the same HTTPS host.',
+      ) +
+      primary('copy', 'Copy payment link', linkTo(id)) +
+      `<div class="center"><a href="#pay/${id}" target="_blank" rel="noopener">Open checkout ↗</a></div>`,
+  );
+}
+
+function receiptHistory(o, replayOnly = false) {
+  const items = o.attempts
+    .map((r, i) => {
+      const desc = r.success
+        ? `The shop received ${units(r.invoice)}. The buyer kept ${units(r.buyerTokens)}${r.cap ? ' and converted ' + units(r.cost) + ' into 0.60 XLM' : ''}.`
+        : `The shop received zero.${r.code === 'op_over_source_max' ? ` The conversion exceeded the ${units(r.cap)} limit.` : ''}${r.claimAvailable ? ` The ${units(r.total)} payout was still claimable at this ledger.` : ' Claim availability was not confirmed.'}`;
+      return `<section class="timeitem ${r.success ? 'ok' : 'open'}"><b>${i + 1} · ${r.success ? 'Paid' : 'Rolled back'}</b> &nbsp; ${r.ledger}
+ <p>${desc}</p>${minor('Claim ' + short(r.claim.slice(8), 6) + ' · Fee paid by sponsor ' + ledgerFee(r))}
+ <div class="actions">${proofLink(r.hash, 'View transaction')}${replayOnly ? '' : button('verify', 'Verify on Stellar', '', o.id + ':' + r.hash)}</div>
+ <details><summary>Full reference</summary>${infoLine('Transaction', r.hash)}${infoLine('Claim ID', r.claim)}${infoLine('Buyer', r.buyer)}${minor('Ongoing sponsorships after the transaction · ' + r.sponsoring)}</details>
+ </section>`;
+    })
+    .join('');
+  return (
+    `<p><b>${orderName(o)}</b> · ${status(o)}</p>` +
+    (o.attempts.length > 1 && new Set(o.attempts.map((r) => r.claim)).size === 1
+      ? `<p>Both attempts used the same claim. The last confirmed result is shown below.</p>`
+      : '') +
+    (items || (!o.pendingHash ? `<p>There are no confirmed attempts on this invoice yet.</p>` : '')) +
+    (o.pendingHash
+      ? `<p>Waiting for Stellar to confirm the original transaction.</p>${proofLink(o.pendingHash)}${button('verify', 'Check original hash', 'quiet', o.id)}`
+      : '') +
+    `<details><summary>Invoice and destination</summary>${details(o)}</details>` +
+    (replayOnly
+      ? `<p class="minor">Recorded Testnet results. The walkthrough never sends a transaction.</p>`
+      : primary('save', 'Download receipt', o.id))
+  );
+}
+async function openHistory(id) {
+  const o = id ? fromCache(id) : active;
+  if (page === 'checkout') return showProof();
+  let fresh = o;
+  try {
+    fresh = await api('order', { id: o.id });
+    if (active?.id === o.id) {
+      active = fresh;
+      recordOrder(fresh);
+    } else if (page === 'receipts') recordOrder(fresh);
+  } catch {
+    dialog('Saved copy · offline', minor('Refresh to check the current status.') + receiptHistory(o));
+    return;
+  }
+  if (currentOrders.some((v) => v.id === o.id))
+    currentOrders = currentOrders.map((v) => (v.id === o.id ? fresh : v));
+  dialog('Payment history', receiptHistory(fresh));
+}
+async function verifyOrder(value) {
+  const [id, attempt] = value.split(':');
+  const order = fromCache(id),
+    hash = attempt || order.pendingHash || latest(order)?.hash;
+  if (!hash) return;
+  dialog(
+    'Checking Stellar…',
+    `<p>Reading the original transaction. Confirming the signed order reference, asset, destination, amount and ledger result.</p>` +
+      proofLink(hash),
+  );
+  const result = await api('verify', { id, hash });
+  if (result.pending)
+    return dialog(
+      'Still unconfirmed',
+      `<p>Check the original hash. Do not take another payment for this order.</p>` +
+        proofLink(hash) +
+        primary('verify', 'Check again', value),
+    );
+  if (result.hash !== hash || result.orderId !== id || result.invoice !== order.amount)
+    throw Error('Ledger result mismatch.');
+  if (!$('pop').open) return;
+  dialog(
+    result.success ? 'Payment verified.' : 'Rollback verified.',
+    `<p>Stellar Testnet confirms the signed reference for <b>${ref(id)}</b>. This check uses the payment operation in this transaction, independently of the shop’s balance.</p><hr>` +
+      row('Credited to Cedar Market', units(result.shopTokens)) +
+      row('Ledger', result.ledger) +
+      row('Conversion', units(result.cost)) +
+      row('Ongoing sponsorships', result.sponsoring) +
+      infoLine('Order ID', id) +
+      infoLine('Destination', order.shop) +
+      proofLink(hash) +
+      primary('history', 'View full history', id),
+  );
+  if (page === 'merchant') await refreshOrders();
+}
+function download(order) {
+  const url = URL.createObjectURL(
+    new Blob(
+      [
+        JSON.stringify(
+          { network: 'stellar:testnet', retrievedAt: new Date().toISOString(), order },
+          null,
+          2,
+        ),
+      ],
+      { type: 'application/json' },
+    ),
+  );
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'FirstSpend-' + ref(order.id) + '.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+function showProof() {
+  const o = { ...DEMO.story, attempts: [DEMO.failed, DEMO.paid], status: 'paid' };
+  dialog(
+    'One claim. Two attempts.',
+    receiptHistory(o, true) +
+      (DEMO.other
+        ? `<p>A second ${units(o.amount)} invoice, ${ref(DEMO.other)}, remained unpaid in the local order book when this proof was captured.</p>`
+        : ''),
+  );
+}
+async function receipts() {
+  app.className = 'workspace';
+  app.innerHTML = `<div class="sheet">${stamp('Receipts · Stellar Testnet')}<h1>Payment history</h1><p class="lede">Follow each invoice from its first attempt to its last confirmed result.</p>
+ <section class="paper"><div class="access"><h2>Your checkouts</h2>${offline ? '' : button('refresh', 'Refresh')}</div>
+ <div id="receipts">${minor(offline ? 'Live receipts are available in the local checkout.' : 'Checking this browser’s invoices…')}</div></section>
+ <section class="paper" style="margin-top:22px"><h2>Recorded proof</h2><p>One pending payout, one rejected conversion, one successful payment.</p>
+ ${primary('proof', 'Compare both attempts')}${DEMO.small ? `<div class="divider"></div><h2>A smaller payout</h2><p>An external sender created a 1.04 DEMO claim. Cedar Market received 0.80 DEMO. The buyer kept 0.12 DEMO and converted 0.12 into 0.60 XLM.</p><div class="actions">${DEMO.smallOrigin ? proofLink(DEMO.smallOrigin, 'External payout') : ''}${proofLink(DEMO.small.hash, 'Shop payment')}</div>` : ''}
+ <div class="divider"></div><details><summary>Earlier Testnet experiments</summary>${RECORD.transactions.map((r) => proofLink(r.hash, escapeText(r.step.replaceAll('_', ' ')) + ' · ' + r.ledger)).join('')}</details></section></div>`;
+  if (offline) return;
+  const ids = get('visited', []).filter((id) => orderPattern.test(id));
+  const all = await Promise.all(
+    ids.map(async (id) => {
+      try {
+        const o = await api('order', { id });
+        save('order:' + id, o);
+        return o;
+      } catch {
+        const o = get('order:' + id);
+        return o ? { ...o, local: true } : null;
+      }
+    }),
+  );
+  if (!$('receipts')) return;
+  currentOrders = all.filter(Boolean);
+  $('receipts').innerHTML =
+    currentOrders
+      .map((o) => (o.local ? minor('Saved copy · refresh to verify') : '') + orderCard(o, false))
+      .join('') || minor('Live invoices you open in this browser will appear here.');
+}
+async function clipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    if ($('pop').open) closeDialog();
+    notice('Copied');
+  } catch {
+    dialog('Copy this text', `<code class="copytext">${escapeText(text)}</code>`);
+  }
+}
+function go(to) {
+  if (location.hash === '#' + to) return route();
+  location.hash = to;
+}
+async function act(key, value) {
+  switch (key) {
+    case 'close':
+      return closeDialog();
+    case 'about':
+      return terms();
+    case 'live':
+      closeDialog();
+      return offline ? explainLive() : go('merchant');
+    case 'reset':
+    case 'leave':
+      closeDialog();
+      return page === 'checkout' ? recorded() : go('receipts');
+    case 'refresh':
+      return route();
+    case 'reloadOrders':
+      return refreshOrders();
+    case 'exact':
+      $('payout').value = active.amount;
+      return;
+    case 'default':
+      $('payout').value = '50.00';
+      return;
+    case 'small':
+      $('due').value = '0.80';
+      $('due').focus();
+      return;
+    case 'pair':
+      return issue(2);
+    case 'copy':
+      return clipboard(value);
+    case 'share':
+      return share(value);
+    case 'history':
+      return openHistory(value);
+    case 'verify':
+      return verifyOrder(value);
+    case 'proof':
+      return showProof();
+    case 'save':
+      return download(fromCache(value));
+    case 'command':
+      return dialog(
+        'Create an external payout',
+        `<p>In the source folder, run this command in a separate terminal with the project dependencies installed. The sender uses a fresh disposable account and Testnet tokens.</p><pre>${externalCommand()}</pre><p>Paste the resulting claim ID into the checkout. No private key changes hands.</p>` +
+          primary('copy', 'Copy command', externalCommand()),
+      );
+    case 'conversion':
+      return conversion();
+    case 'forget':
+      return dialog(
+        'Remove this wallet?',
+        `<p>The disposable signing key will be deleted from this browser. You’ll lose access to any unspent test tokens. The invoice history remains.</p>` +
+          primary('remove', 'Remove disposable wallet') +
+          under(button('close', 'Keep wallet')),
+      );
+    case 'remove':
+      return forget();
+    case 'fresh':
+      return prepare();
+    case 'test':
+      return prepare('0.10', true);
+    case 'fail':
+      active.attempts = [DEMO.failed];
+      return rejection(DEMO.failed);
+    case 'retry':
+      return page === 'checkout' ? payment(true) : prepare('0.15', true);
+    case 'review':
+      if (page !== 'checkout' && quote.expires < now() + 10) return prepare('0.15', true);
+      return payment(true);
+    case 'back':
+      if (page !== 'checkout' && cap === '0.10') return prepare();
+      return payment();
+    case 'approve':
+      return approve();
+    case 'reconcile':
+      return reconcile(value);
+  }
+}
+async function route() {
+  clearInterval(refreshTimer);
+  clearTimeout(pollTimer);
+  closeDialog();
+  const turn = ++epoch;
+  const [name, id] = location.hash.slice(1).split('/');
+  page = ['pay', 'receipts', 'merchant'].includes(name) ? name : 'checkout';
+  active = buyer = wallet = quote = cap = null;
+  currentOrders = [];
+  nav(page);
+  app.className = '';
+  app.innerHTML = '<p role="status">Opening checkout…</p>';
+  window.scrollTo(0, 0);
+  document.title =
+    'FirstSpend · ' +
+    { checkout: 'Recorded checkout', pay: 'Cedar Market', merchant: 'Merchant', receipts: 'Receipts' }[
+      page
+    ];
+  try {
+    if (page === 'checkout') return recorded();
+    if (page === 'pay') {
+      if (!orderPattern.test(id) || offline) {
+        app.innerHTML = '<a href="#checkout">Back to the recorded checkout</a>';
+        if (offline) return explainLive();
+        throw Error('Invalid invoice link. Ask the merchant for a new one.');
+      }
+      if (!busy) return safely(() => loadBuyer(id, turn));
+      return await loadBuyer(id, turn);
+    }
+    if (page === 'merchant') return await merchant();
+    return await receipts();
+  } catch (e) {
+    if (turn === epoch) {
+      app.innerHTML =
+        '<section class="sheet paper"><h1>This page couldn’t load.</h1><p>' +
+        escapeText(e.message) +
+        '</p>' +
+        primary('refresh', 'Try again') +
+        '<div class="center"><a href="#checkout">Recorded checkout</a></div></section>';
+    }
+  }
+}
+document.addEventListener('click', (event) => {
+  const control = event.target.closest('[data-act]');
+  if (busy) {
+    if (event.target.closest('a[href^="#"]')) event.preventDefault();
+    return;
+  }
+  if (control) safely(() => act(control.dataset.act, control.dataset.val));
+});
+document.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (event.target.id === 'start') safely(start);
+  if (event.target.id === 'attach') safely(attach);
+  if (event.target.id === 'issue') safely(() => issue(1));
+});
+window.addEventListener('hashchange', () => {
+  if (!busy) route();
+});
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted && !busy) route();
+});
+route();

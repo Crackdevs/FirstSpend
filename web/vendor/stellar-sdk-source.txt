@@ -1,0 +1,18 @@
+The unmodified browser distribution of @stellar/stellar-sdk 17.5.0 is used
+only for offline Testnet transaction reconstruction and validation.
+
+Source
+https://registry.npmjs.org/@stellar/stellar-sdk/-/stellar-sdk-17.5.0.tgz
+https://github.com/stellar/js-stellar-sdk
+
+npm tarball integrity
+sha512-jjxOLZOC/7EPK2ck8IRA5SpZzE4rqPeB7SwsPmzHwOw8rFDJY8v26ovMJTLcCXsbp9spvqqYkJrkGQSxTyhbWg==
+
+Packaged file mappings and SHA-256 checksums
+package/dist/stellar-sdk.min.js -> stellar-sdk.min.js
+22e181ee26d454b446b6ce1906842d007d59a3747d9e6a87109c45749eb367d7
+package/LICENSE -> LICENSE-stellar-sdk.txt
+82eb82e7d82d08075087715bc92cf587fe4fe53d881da42061aa214720c19cba
+
+The optional developer source map is omitted. It is available inside the
+same upstream tarball as package/dist/stellar-sdk.min.js.map.

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-result="running">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FirstSpend browser journeys</title>
+<link rel="icon" href="/mark.svg">
+<style>
+  body{margin:24px auto;padding:0 16px;max-width:1240px;font:16px/1.45 system-ui,sans-serif;color:#203732;background:#f5f4ef}
+  h1{font-size:28px;letter-spacing:-.04em;margin:0}
+  #status{font-weight:700}
+  [data-result=passed] #status{color:#09624f}
+  [data-result=failed] #status{color:#9b3919}
+  main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(390px,100%),1fr));gap:18px}
+  iframe{border:1px solid #c7d5cd;box-sizing:border-box;width:100%;height:810px;background:white;pointer-events:none;border-radius:12px}
+  li{margin:4px 0}
+  section{min-width:0}
+  h2{font-size:16px}
+</style>
+<script defer src="/journeys.js"></script>
+</head>
+<body>
+<h1>FirstSpend · Offline browser journeys</h1>
+<p>Real browser signing, isolated invoices and simulated settlement. This test sends no payments.</p>
+<p id="status" role="status">Preparing the checkout…</p>
+<ol id="checks"></ol>
+<main>
+  <section><h2>Buyer</h2><iframe id="flow" title="Buyer fixture" inert></iframe></section>
+  <section><h2>Cedar Market</h2><iframe id="shopcase" title="Merchant fixture" inert></iframe></section>
+</main>
+</body>
+</html>

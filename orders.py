@@ -1,0 +1,145 @@
+"""Small, durable invoice and attempt journal for the local Testnet checkout.
+
+No private keys, raw session tokens, signed envelopes or buyer signatures are
+persisted. A pending reservation commits *before* co-signing. Its public
+context is sufficient to verify the hash after a process or browser restart.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import secrets
+import sqlite3
+import threading
+import time
+
+DEFAULT_DB = Path(__file__).resolve().with_name(".firstspend.sqlite3")
+
+
+def fingerprint(token):
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+class ClientError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def check(condition, message, status=400):
+    if not condition:
+        raise ClientError(message, status)
+
+
+class Orders:
+    """Keep the SQLite lock short. Network calls run outside this class."""
+
+    def __init__(self, path=DEFAULT_DB):
+        self.lock = threading.Lock()
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript("""
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE IF NOT EXISTS invoices (
+                id TEXT PRIMARY KEY, owner TEXT NOT NULL, amount TEXT NOT NULL,
+                shop TEXT NOT NULL, issuer TEXT NOT NULL,
+                created INTEGER NOT NULL, expires INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS by_owner ON invoices(owner);
+            CREATE TABLE IF NOT EXISTS attempts (
+                hash TEXT PRIMARY KEY, invoice TEXT NOT NULL REFERENCES invoices(id),
+                session TEXT NOT NULL, context TEXT NOT NULL,
+                state TEXT CHECK(state IN ('pending','paid','failed')) NOT NULL,
+                receipt TEXT
+            );
+            CREATE INDEX IF NOT EXISTS by_invoice ON attempts(invoice);
+            CREATE UNIQUE INDEX IF NOT EXISTS one_settlement ON attempts(invoice)
+                WHERE state IN ('pending','paid');
+        """)
+
+    def close(self):
+        with self.lock:
+            self.db.close()
+
+    def issue(self, merchant, amount, env):
+        uid = secrets.token_hex(16)
+        created = int(time.time())
+        with self.lock, self.db:
+            self.db.execute("""
+                INSERT INTO invoices(id, owner, amount, shop, issuer, created, expires)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (uid, fingerprint(merchant), amount, env["shop"], env["issuer"],
+                  created, created + 3600))
+        return self.get(uid, env)
+
+    def _public(self, row, env):
+        order = {key: row[key] for key in ("id", "amount", "shop", "issuer", "created", "expires")}
+        stale = any(order[k] != env[k] for k in ("shop", "issuer"))
+        expired = stale or order["expires"] <= time.time()
+        order.update(stale=stale, status="expired" if expired else "open",
+                     pendingHash=None, attempts=[])
+        for item in self.db.execute("""
+            SELECT hash, state, receipt FROM attempts WHERE invoice=? ORDER BY rowid
+        """, (order["id"],)):
+            if item["state"] == "pending":
+                order.update(status="pending", pendingHash=item["hash"])
+            else:
+                order["attempts"].append(json.loads(item["receipt"]))
+                if item["state"] == "paid":
+                    order["status"] = "paid"
+        return order
+
+    def get(self, uid, env):
+        with self.lock:
+            row = self.db.execute("SELECT * FROM invoices WHERE id=?", (uid,)).fetchone()
+            check(row, "Invoice not found on this server.", 404)
+            return self._public(row, env)
+
+    def listing(self, merchant, env):
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM invoices WHERE owner=? ORDER BY rowid DESC",
+                                   (fingerprint(merchant),))
+            return [self._public(row, env) for row in rows]
+
+    def attempt(self, uid, digest, session=None):
+        with self.lock:
+            row = self.db.execute("SELECT * FROM attempts WHERE invoice=? AND hash=?",
+                                  (uid, digest)).fetchone()
+            if not row:
+                return None
+            if session is not None:
+                check(row["session"] == fingerprint(session), "Wrong checkout session.", 409)
+            return json.loads(row["context"]), json.loads(row["receipt"]) if row["receipt"] else None
+
+    def reserve(self, order, key, context):
+        """The unique partial index arbitrates two buyers approving at once."""
+        draft = context["prepared"]
+        with self.lock, self.db:
+            check(time.time() < min(order["expires"], draft["expires"]),
+                  "The quote or invoice expired. Review the current invoice.", 409)
+            try:
+                self.db.execute("""
+                    INSERT INTO attempts(hash, invoice, session, context, state)
+                    VALUES (?, ?, ?, ?, 'pending')
+                """, (draft["hash"], order["id"], fingerprint(key),
+                      json.dumps(context, allow_nan=False)))
+            except sqlite3.IntegrityError as exc:
+                raise ClientError("A payment is already pending or confirmed. Check the invoice.", 409) from exc
+
+    def release(self, digest):
+        """Only called on definite rejection before ledger inclusion."""
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM attempts WHERE hash=? AND state='pending'", (digest,))
+
+    def finalize(self, result):
+        """Multiple readers can reconcile the same hash. The first receipt is permanent."""
+        with self.lock, self.db:
+            self.db.execute("""
+                UPDATE attempts SET state=?, receipt=? WHERE hash=? AND state='pending'
+            """, ("paid" if result["success"] else "failed",
+                  json.dumps(result, allow_nan=False), result["hash"]))
+            row = self.db.execute("SELECT receipt FROM attempts WHERE hash=?",
+                                  (result["hash"],)).fetchone()
+            check(row and row["receipt"], "No matching submission.", 409)
+            return json.loads(row["receipt"])

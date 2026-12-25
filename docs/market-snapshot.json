@@ -1,0 +1,41 @@
+{
+  "asOfUTC": "2026-12-24T21:10:41.262694+00:00",
+  "asset": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+  "source": "https://horizon.stellar.org/claimable_balances?asset=USDC%3AGA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN&limit=200&order=desc",
+  "pages": 11,
+  "all": {
+    "count": 2001,
+    "USDC": "32995.5569611",
+    "median": "1.0410610"
+  },
+  "singleUnconditional": {
+    "count": 1164,
+    "USDC": "15672.1040854",
+    "median": "1.1000000"
+  },
+  "singleMin1": {
+    "count": 951,
+    "USDC": "15598.9951101",
+    "median": "1.2000000"
+  },
+  "singleMin1Accounts": 909,
+  "countByClaimants": {
+    "1": 1179,
+    "2": 822
+  },
+  "below1": {
+    "count": 447,
+    "USDC": "116.3667021",
+    "median": "0.1137629"
+  },
+  "sponsors": 1444,
+  "topSponsorCount": 160,
+  "sample": 40,
+  "states": {
+    "noLineEnoughReserve": 36,
+    "nonexistent": 1,
+    "hasLine": 1,
+    "noLineBelowReserve": 2
+  },
+  "sampling": "First 40 distinct destinations among single unconditional claims >=1 USDC in descending cursor order. Nonrandom account-level snapshot. No failure or demand inference."
+}

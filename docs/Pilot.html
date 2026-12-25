@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>FirstSpend · Volunteer pilot</title>
+<style>
+:root{--pine:#005943;--ink:#15372f;--paper:#fffef9;--muted:#4d665e;--hair:#d7ded5;--red:#96391a}
+*{box-sizing:border-box}
+body{margin:0;background:#f5f4ee;color:var(--ink);font:16px/1.5 system-ui,sans-serif;letter-spacing:-.015em;font-variant-numeric:tabular-nums}
+main,header{width:min(1024px,94%);margin:auto}
+header,.line,.actions{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+header{padding:24px 0 12px;font-size:14px;color:var(--muted)}
+header b{font-size:22px;color:var(--pine);letter-spacing:-.05em}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(32px,5vw,48px);line-height:1.12;letter-spacing:-.055em}
+h2{font-size:25px;line-height:1.2;letter-spacing:-.045em}
+p{margin:10px 0;color:var(--muted);max-width:70ch}
+section{padding:clamp(20px,4vw,36px);border:1px solid var(--hair);border-radius:18px;background:var(--paper);margin:20px 0}
+button,input,select{font:inherit;color:inherit}
+button,input:not([type=checkbox]),select{border-radius:9px;min-height:45px;padding:9px 14px;border:1px solid #90aaa0;background:#fff}
+select,input:not([type=checkbox]){width:100%;margin-top:5px;min-width:0}
+button{cursor:pointer;font-weight:625;color:var(--pine)}
+button:hover:enabled{background:#e6f2eb}button:disabled{opacity:.53;cursor:default}
+button.primary{background:var(--pine);color:white;border-color:transparent}
+button.primary:hover:enabled{background:#003e32}
+button.danger{color:var(--red)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #d06b32;outline-offset:3px}
+label{display:block;margin:12px 0;min-width:0}
+.check{display:flex;align-items:flex-start;gap:9px}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--pine);flex:none;margin:2px 0}
+.split,.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 24px}
+.split{grid-template-columns:1.2fr 1fr;gap:24px}
+.panel{background:#004b41;color:white;border-radius:14px;padding:22px;display:flex;flex-flow:column;justify-content:center}
+.panel p{color:#dbecdc}.panel b{font-size:24px}
+.eyebrow{font-size:13px;color:var(--muted);font-weight:640;letter-spacing:.015em;margin:0 0 7px}
+.actions{justify-content:flex-start;margin-top:16px;gap:10px}
+#clock{font-size:clamp(35px,7vw,54px);letter-spacing:-.05em;line-height:1.2;font-weight:600}
+#status{font-size:15px;color:var(--pine)}
+#metrics{overflow:auto;margin:14px 0}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:right;font-size:14px}
+th,td{padding:11px 9px;border-bottom:1px solid var(--hair)}th{color:var(--muted);font-weight:600}
+td:first-child,th:first-child{text-align:left}
+details{margin-top:17px}summary{color:var(--pine);cursor:pointer;font-weight:620;min-height:36px}
+[hidden]{display:none!important}
+@media(max-width:700px){.split,.fields{grid-template-columns:1fr;gap:0}.panel{margin:12px 0}.actions>*{flex:1 0 auto}header{gap:8px}section{padding:18px}label{margin:8px 0}}
+</style>
+</head>
+<body>
+<header><b>FirstSpend</b>Offline study · Facilitator only</header>
+<main>
+<h1>Can a pending payout pay the bill?</h1>
+<p>Compare the same task in two wallets. Use fresh Stellar Testnet accounts and valueless DEMO only. Read PILOT.md first.</p>
+<section id="enroll">
+<div class="split">
+<div>
+<h2>Start a volunteer session</h2>
+<p>Use a new person for each session. Gather consent before recording anything. Keep this page out of the volunteer’s view.</p>
+<label>Starting balance in both wallets
+<select id="group"><option value="1.60">1.60 XLM · Matched speed study</option><option value="1.00">1.00 XLM · Separate feasibility study</option></select>
+</label>
+<label class="check"><input type="checkbox" id="consent" autocomplete="off">The volunteer agreed to anonymous timing and public Testnet payments.</label>
+<button id="begin" class="primary" disabled>Assign four trials</button>
+</div>
+<div class="panel">
+<b>One person. Two payment sizes.</b>
+<p>Each volunteer tries both routes for both bills. The starting route and bill size rotate within each balance group.</p>
+<p>Use ordinary wallet controls for the comparison. Leave practice replays and deliberate failures out of these timed runs.</p>
+</div>
+</div>
+</section>
+<section id="trial" hidden>
+<div class="split">
+<div>
+<div class="eyebrow" id="assignment"></div>
+<h2 id="route"></h2>
+<p id="prompt"></p>
+<label class="check" id="readyLabel"><input type="checkbox" id="ready">Matched setup checked. Fresh live claim, correct invoice and balance, no DEMO trustline.</label>
+</div>
+<div class="panel">
+<div id="clock" role="timer" aria-label="Elapsed time">0.0 s</div>
+<p id="clockHelp">Start when you reveal the task. Stop at visible confirmation, a block or abandonment. Limit 120 seconds.</p>
+<div class="actions">
+<button id="start" disabled>Start timer</button>
+<button id="stop" hidden>Stop timer</button>
+</div>
+</div>
+</div>
+<form id="feedback" hidden autocomplete="off">
+<div class="fields">
+<label>Observed outcome
+<select id="outcome" required><option value="">Choose an outcome</option>
+<option value="confirmed">Payment confirmation shown</option>
+<option value="reserve_block">Explicit reserve or XLM block</option>
+<option value="unsupported">Wallet feature unavailable</option>
+<option value="stopped">Volunteer gave up</option>
+<option value="unknown">Settlement unclear</option>
+<option value="other">Other failure</option>
+<option value="time_limit" disabled>Time limit reached</option>
+</select></label>
+<label>Correct merchant payment verified independently?
+<select id="proof" required><option value="">Check the ledger</option><option value="yes">Yes</option><option value="no">No payment</option><option value="unknown">Unresolved</option></select></label>
+<label>Payment approvals
+<input id="approvals" type="number" min="0" max="99" step="1" required></label>
+<label>Help during the task?
+<select id="help" required><option value="">Choose one</option><option value="no">No</option><option value="yes">Yes</option></select></label>
+<label>Explained payment, payout and change correctly?
+<select id="understood" required><option value="">Choose one</option><option value="yes">All correct</option><option value="no">Missed at least one</option><option value="unknown">Could not assess</option></select></label>
+<label>First point of confusion
+<select id="confusion" required><option value="">Choose one</option><option value="none">None observed</option>
+<option value="invoice">Shop or invoice</option><option value="claim">Finding or claiming the payout</option>
+<option value="trustline">Asset setup</option><option value="reserve">XLM or conversion</option>
+<option value="approval">Approval</option><option value="receipt">Receipt or change</option>
+<option value="other">Other</option></select></label>
+</div>
+<label id="ask" hidden>After both routes, which would the volunteer use for this bill?
+<select id="preference"><option value="">Ask once per pair</option><option value="FirstSpend">FirstSpend</option><option value="Ordinary">Ordinary wallet</option><option value="either">Either</option><option value="neither">Neither</option><option value="unsure">Unsure or declined</option></select></label>
+<button type="submit" class="primary" id="save">Save trial</button>
+</form>
+<div class="actions"><button id="finish">End early</button><button id="withdraw" class="danger">Withdraw volunteer</button></div>
+</section>
+<p id="status" role="status">No observations yet. Results stay in this tab until you export. Closing or refreshing clears them.</p>
+<section>
+<h2>Matched results</h2>
+<p id="counts"></p>
+<div id="metrics" tabindex="0" aria-label="Paired outcomes"></div>
+<p id="legend" hidden>Completion requires visible confirmation and verified merchant payment. Speed is the median of ordinary wallet time minus FirstSpend time across pairs completed without help in the 1.60 XLM group. A positive difference favors FirstSpend. A dash means unavailable or outside the study plan.</p>
+<div class="actions"><button id="rows" disabled>Export observations</button><button id="summary" disabled>Export paired summary</button></div>
+<details>
+<summary>Manage anonymous records</summary>
+<p>A withdrawal removes all of that volunteer’s records from this tab. Delete earlier exports separately. Testnet transactions are public.</p>
+<label>Previous volunteer<select id="who"></select></label>
+<div class="actions"><button class="danger" id="remove" disabled>Remove selected volunteer</button><button class="danger" id="clear" disabled>Clear saved results</button></div>
+</details>
+</section>
+</main>
+<script id="logic">
+'use strict';
+const columns='participant,opening_xlm,trial,route,payout_demo,invoice_demo,first_in_pair,seconds,approvals,help,outcome,merchant_verified,understood,first_confusion,preference'.split(',');
+const summaryColumns=['opening_xlm','payout_demo','invoice_demo','pairs','unmatched_trials','ordinary_confirmed','firstspend_confirmed','ordinary_reserve_blocks','firstspend_reserve_blocks','ordinary_understood','firstspend_understood','both_unaided','median_seconds_saved','median_approvals_saved','prefer_firstspend','prefer_ordinary','either','neither','unsure'];
+const sizes=[['1.04','0.80'],['50.00','35.00']];
+const routes=['Ordinary','FirstSpend'];
+const balances=['1.60','1.00'];
+
+function schedule(number) {
+  // Four assignments rotate both route order and amount order within each cohort.
+  const offset=(number-1)%4;
+  const ordered=offset<2?sizes:[...sizes].reverse();
+  return ordered.flatMap(([payout_demo,invoice_demo],pair)=>
+    [0,1].map(position=>({
+      payout_demo,invoice_demo,
+      route:routes[(offset+pair+position)%2],
+      first_in_pair:position===0?'yes':'no'
+    })));
+}
+function median(numbers){
+  if (!numbers.length) return '';
+  const sorted=[...numbers].sort((a,b)=>a-b);
+  const i=Math.floor(sorted.length/2);
+  return Number(((sorted[i]+sorted[sorted.length-1-i])/2).toFixed(2));
+}
+const complete=r=>r.outcome==='confirmed' && r.merchant_verified==='yes';
+function aggregate(records) {
+  const groups=[];
+  for(const opening_xlm of balances) for(const [payout_demo,invoice_demo] of sizes){
+    const rows=records.filter(r=>r.opening_xlm===opening_xlm && r.payout_demo===payout_demo && r.invoice_demo===invoice_demo);
+    if(!rows.length) continue;
+    const pairMap=new Map();
+    for(const row of rows) {
+      if(!pairMap.has(row.participant)) pairMap.set(row.participant,{});
+      pairMap.get(row.participant)[row.route]=row;
+    }
+    const pairs=[...pairMap.values()].filter(p=>p.Ordinary && p.FirstSpend);
+    const both=pairs.filter(p=>routes.every(route=>complete(p[route]) && p[route].help==='no'));
+    const count=(route,fn)=>pairs.filter(p=>fn(p[route])).length;
+    const prefer=value=>pairs.filter(p=>routes.some(route=>p[route].preference===value)).length;
+    const diff=field=>opening_xlm==='1.60'?median(both.map(p=>p.Ordinary[field]-p.FirstSpend[field])):'';
+    groups.push({
+      opening_xlm,payout_demo,invoice_demo,pairs:pairs.length,unmatched_trials:rows.length-pairs.length*2,
+      ordinary_confirmed:count('Ordinary',complete),firstspend_confirmed:count('FirstSpend',complete),
+      ordinary_reserve_blocks:count('Ordinary',r=>r.outcome==='reserve_block'),
+      firstspend_reserve_blocks:count('FirstSpend',r=>r.outcome==='reserve_block'),
+      ordinary_understood:count('Ordinary',r=>r.understood==='yes'),
+      firstspend_understood:count('FirstSpend',r=>r.understood==='yes'),
+      both_unaided:both.length,median_seconds_saved:diff('seconds'),median_approvals_saved:diff('approvals'),
+      prefer_firstspend:prefer('FirstSpend'),prefer_ordinary:prefer('Ordinary'),
+      either:prefer('either'),neither:prefer('neither'),unsure:prefer('unsure')
+    });
+  }
+  return groups;
+}
+function csv(header,rows){
+  // Inputs are fixed options, generated codes and bounded numbers only.
+  const escape=v=>'"'+String(v).replaceAll('"','""')+'"';
+  return [header.join(','),...rows.map(r=>header.map(k=>escape(r[k])).join(','))].join('\r\n')+'\r\n';
+}
+</script>
+<script id="ui">
+'use strict';
+const $=id=>document.getElementById(id);
+let records=[],person=null,timer=null,started=0,seconds=0;
+const next={'1.60':1,'1.00':1};
+const say=text=>{$('status').textContent=text;};
+const enable=()=>{
+  $('begin').disabled=!$('consent').checked;
+  $('start').disabled=!$('ready').checked;
+};
+$('consent').checked=false;
+$('consent').onchange=enable;
+$('ready').onchange=enable;
+function renderSummary(){
+  const ids=[...new Set(records.map(r=>r.participant))];
+  const groups=aggregate(records);
+  const table=$('metrics');
+  table.replaceChildren();
+  $('counts').textContent=records.length?
+    ids.length+' volunteers · '+records.length+' trials · '+groups.reduce((n,g)=>n+g.pairs,0)+' matched pairs':
+    'Complete both routes for the same bill to see a paired comparison.';
+  if(groups.length){
+    const t=document.createElement('table');
+    const add=(cells,heading=false)=>{
+      const row=t.insertRow();
+      for(const value of cells){
+        const cell=document.createElement(heading?'th':'td');
+        cell.textContent=value===''?'—':value;
+        row.appendChild(cell);
+      }
+    };
+    add(['Start','Bill','Pairs','Unmatched','Wallet paid','FirstSpend paid','Both unaided','Seconds saved'],true);
+    for(const g of groups) add([g.opening_xlm+' XLM',g.invoice_demo+' DEMO',g.pairs,g.unmatched_trials,
+      g.ordinary_confirmed,g.firstspend_confirmed,g.both_unaided,g.median_seconds_saved]);
+    table.appendChild(t);
+  }
+  $('legend').hidden=!records.length;
+  $('who').replaceChildren(...ids.map(id=>new Option(id,id)));
+  for(const id of ['rows','summary','remove','clear']) $(id).disabled=!records.length || !!person;
+}
+function prepare(){
+  const p=person.plan[person.index];
+  $('feedback').reset();
+  $('feedback').hidden=true;
+  $('assignment').textContent=person.id+' · Trial '+(person.index+1)+' of 4 · '+person.balance+' XLM';
+  $('route').textContent=p.route==='Ordinary'?'Ordinary wallet':'FirstSpend';
+  $('prompt').textContent='“You have a pending payout of '+p.payout_demo+' DEMO. Pay Cedar Market '+p.invoice_demo+' DEMO. Tell me when you’re done.”';
+  $('clock').textContent='0.0 s';
+  $('clockHelp').textContent='Start when you reveal the task. Stop at visible confirmation, a block or abandonment. Limit 120 seconds.';
+  $('readyLabel').hidden=false;
+  $('ready').checked=false;
+  $('start').hidden=false;
+  $('stop').hidden=true;
+  $('finish').disabled=false;
+  $('ask').hidden=p.first_in_pair==='yes';
+  $('preference').required=!$('ask').hidden;
+  $('save').textContent=person.index===3?'Save and finish':'Save and continue';
+  say('Review the setup before starting. Do not coach.');
+  enable();
+  $('ready').focus();
+}
+$('begin').onclick=()=>{
+  if(!$('consent').checked||person) return;
+  const balance=$('group').value;
+  const number=next[balance]++;
+  person={id:(balance==='1.60'?'A':'B')+String(number).padStart(2,'0'),index:0,balance,plan:schedule(number)};
+  $('enroll').hidden=true;
+  $('trial').hidden=false;
+  renderSummary();
+  prepare();
+};
+function finish(message){
+  clearInterval(timer);
+  timer=null;
+  person=null;
+  $('enroll').hidden=false;
+  $('trial').hidden=true;
+  $('consent').checked=false;
+  $('feedback').reset();
+  enable();
+  renderSummary();
+  say(message);
+  $('consent').focus();
+}
+function elapsed(){return Math.min(120,(performance.now()-started)/1000);}
+function stop(){
+  if(timer===null)return;
+  clearInterval(timer);
+  timer=null;
+  const time=elapsed();
+  seconds=Number(time.toFixed(1));
+  $('clock').textContent=seconds.toFixed(1)+' s';
+  $('clockHelp').textContent=time>=120?'Time limit reached. Record any verified payment separately.':'Ask what happened and where the remaining payout went.';
+  $('stop').hidden=true;
+  $('outcome').disabled=time>=120;
+  $('outcome').value=time>=120?'time_limit':'';
+  $('feedback').hidden=false;
+  $('finish').disabled=false;
+  $(time>=120?'proof':'outcome').focus();
+}
+$('start').onclick=()=>{
+  if(!$('ready').checked||timer!==null)return;
+  $('start').hidden=true;
+  $('readyLabel').hidden=true;
+  $('stop').hidden=false;
+  $('finish').disabled=true;
+  started=performance.now();
+  timer=setInterval(()=>{
+    const time=elapsed();
+    $('clock').textContent=time.toFixed(1)+' s';
+    if(time>=120)stop();
+  },100);
+  $('stop').focus();
+};
+$('stop').onclick=stop;
+$('feedback').onsubmit=e=>{
+  e.preventDefault();
+  if(!person||timer!==null||$('feedback').hidden||!$('feedback').reportValidity())return;
+  records.push({
+    participant:person.id,opening_xlm:person.balance,trial:person.index+1,...person.plan[person.index],
+    seconds,approvals:Number($('approvals').value),help:$('help').value,outcome:$('outcome').value,
+    merchant_verified:$('proof').value,understood:$('understood').value,first_confusion:$('confusion').value,
+    preference:$('ask').hidden?'':$('preference').value
+  });
+  person.index++;
+  if(person.index===4)finish('All four trials saved in this tab. Export before closing.');
+  else {renderSummary();prepare();}
+};
+$('withdraw').onclick=()=>{
+  if(!confirm('Remove all records for '+person.id+' and stop this session?'))return;
+  records=records.filter(r=>r.participant!==person.id);
+  finish('Volunteer withdrawn. No records for this code remain in this tab.');
+};
+$('finish').onclick=()=>{
+  if(!confirm('Keep completed trials and discard the current unsaved trial?'))return;
+  finish('Session ended early. Unmatched trials remain in the raw observations.');
+};
+$('remove').onclick=()=>{
+  const id=$('who').value;
+  if(!id||!confirm('Remove all saved records for '+id+'?'))return;
+  records=records.filter(r=>r.participant!==id);
+  renderSummary();
+  say(id+' removed from this tab. Check any previous exports.');
+};
+$('clear').onclick=()=>{
+  if(!confirm('Clear all saved observations from this tab?'))return;
+  records=[];
+  renderSummary();
+  say('Saved observations cleared from this tab.');
+};
+function download(name,header,data){
+  const url=URL.createObjectURL(new Blob([csv(header,data)],{type:'text/csv;charset=utf-8'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download='FirstSpend-'+name+'.csv';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+$('rows').onclick=()=>download('observations',columns,records);
+$('summary').onclick=()=>download('summary',summaryColumns,aggregate(records));
+window.addEventListener('beforeunload',e=>{
+  if(person||records.length){e.preventDefault();e.returnValue=true;}
+});
+renderSummary();
+enable();
+</script>
+</body>
+</html>

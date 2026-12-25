@@ -444,6 +444,21 @@ code,pre,.mono {font:440 13px/1.55 var(--mono);overflow-wrap:anywhere;letter-spa
   .amount {font-size:42px}
   .under {font-size:11px}
 }
+@media (max-width:800px) and (max-height:750px) {
+  header {padding-top:6px}
+  .headtools {height:43px;margin-top:2px}
+  .toolbar {padding-block:11px}
+  .left {min-height:clamp(132px,28vw,155px)}
+  .bill {padding-block:16px}
+  .amount {margin-top:4px}
+  .scene {object-position:50% 71%}
+  .right {padding-block:17px}
+  .right .lede {margin-bottom:12px}
+  .right .row,.right .breakdown {min-height:33px}
+  .right .primary {margin-top:16px}
+  .right .total {padding-top:11px;margin-top:8px}
+  .right .balance {padding-top:11px}
+}
 @media (min-width:1001px) and (max-height:800px) {
   header {min-height:66px}
   .toolbar {min-height:80px;padding:18px 0}

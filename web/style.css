@@ -119,22 +119,30 @@ main {width:var(--rail);margin:0 auto 64px;min-width:0}
   border:1px solid var(--hair);
   overflow:hidden;
 }
-.left,.shop-banner {position:relative;isolation:isolate;overflow:hidden;min-width:0;background:#042925;color:#fff9ed}
+.left,.shop-banner {
+  position:relative;isolation:isolate;overflow:hidden;min-width:0;background:#d9edbb;color:#0b3027
+}
 .left {border-right:1px solid var(--hair)}
-.scene {
-  position:absolute;bottom:0;left:0;z-index:-2;width:100%;height:100%;object-fit:cover;object-position:50% bottom;
-  max-height:100%;mask-image:linear-gradient(0deg,black 78%,transparent 100%)
+.engraving {
+  position:absolute;bottom:0;right:0;z-index:-1;width:100%;aspect-ratio:720/430;pointer-events:none
 }
-.left:before {
-  content:"";z-index:-1;position:absolute;inset:0;
-  background:linear-gradient(142deg,#051d1c8c,transparent 53%),linear-gradient(#011e1d4d,transparent 55%)
+.engraving img {position:absolute;inset:0;width:100%;height:100%}
+.sun {
+  position:absolute;display:grid;place-items:center;left:54%;top:6%;width:30%;aspect-ratio:1;
+  border-radius:50%;background:#ff753e;animation:dawn 1s cubic-bezier(.21,.77,.19,1) both;
+  transition:translate .6s cubic-bezier(.21,.77,.19,1)
 }
-.bill {padding:clamp(29px,3vw,52px) clamp(28px,3.15vw,54px);text-shadow:0 1px 12px #001d1e44}
+.sun svg {width:42%;height:auto;stroke-width:2.1;visibility:hidden}
+.left[data-paid=true] .sun {translate:0 -16%}
+.left[data-paid=true] .sun svg {visibility:visible}
+.left[data-paid=true] .sun path {stroke-dasharray:45;animation:tick .54s .14s ease-out both}
+@keyframes dawn {from {transform:translateY(24%)}to {transform:translateY(0)}}
+.bill {padding:clamp(29px,3vw,52px) clamp(28px,3.15vw,54px)}
 .payee {gap:11px}
 .payee #shop {font-size:clamp(21px,1.65vw,27px);letter-spacing:-.028em;font-weight:580}
-.payee svg {width:24px;height:24px;stroke-width:1.6}
-.amount {font-size:clamp(66px,5.9vw,96px);font-weight:665;line-height:1.02;letter-spacing:-.06em;margin-top:10px;white-space:nowrap;font-variant-numeric:normal}
-.amount small {font-size:.315em;font-weight:550;letter-spacing:-.02em;margin-left:5px;color:#ebf1e8}
+.payee svg {width:32px;height:32px}
+.amount {font-size:clamp(68px,6.4vw,106px);font-weight:645;line-height:1.02;letter-spacing:-.035em;margin-top:12px;margin-left:-.04em;white-space:nowrap;font-variant-numeric:normal}
+.amount small {font-size:.29em;font-weight:620;letter-spacing:-.025em}
 .right {
   min-width:0;display:flex;flex-direction:column;justify-content:center;
   padding:clamp(34px,3.2vw,52px) clamp(38px,4.1vw,72px);
@@ -148,9 +156,9 @@ main {width:var(--rail);margin:0 auto 64px;min-width:0}
 .row svg,.breakdown svg {color:var(--body);width:19px;height:19px}
 .row strong,.breakdown strong {color:var(--ink);white-space:nowrap;font-weight:620;letter-spacing:-.015em}
 .balance {border-top:1px solid var(--hair);padding-top:18px;margin-bottom:8px}
-.hint {flex:none;justify-content:center;padding:11px;margin:-11px -11px -11px -16px}
+.hint {gap:7px;justify-content:center;padding:9px;margin:-9px;color:inherit}
 .hint svg {width:16px;height:16px}
-.hint:hover svg {color:var(--pine)}
+.hint:hover,.hint:hover svg {color:var(--pine)}
 .total {border-top:1px solid var(--hair);margin-top:15px;padding-top:18px;font-size:clamp(17px,1.24vw,20px);color:var(--ink);font-weight:640}
 .total strong {font-size:clamp(21px,1.72vw,29px);letter-spacing:-.03em}
 .minor,.under,.sticker {font-size:clamp(13px,1vw,15px);color:var(--body)}
@@ -179,6 +187,15 @@ main {width:var(--rail);margin:0 auto 64px;min-width:0}
 .activity h2 {font-size:22px;font-weight:650;letter-spacing:-.03em}
 .activity .soft {color:var(--pine)}
 .records {border:1px solid var(--hair);background:var(--paper);border-radius:14px}
+.invoice-row {
+  display:grid;align-items:center;grid-template-columns:1fr 1fr .7fr 1fr;gap:15px;
+  padding:17px 26px;font-size:clamp(15px,1.13vw,18px)
+}
+.invoice-row+.invoice-row {border-top:1px solid var(--hair)}
+.invoice-state,.invoice-name {display:flex;align-items:center;gap:10px;font-weight:620}
+.invoice-name svg,.invoice-row .mono,.invoice-state {color:var(--body)}
+.invoice-state {justify-self:end}
+.invoice-state svg {width:16px}
 .record {display:grid;align-items:center;grid-template-columns:1.03fr 1.55fr 1fr auto;gap:15px;padding:19px 26px;font-size:15px}
 .record+.record {border-top:1px solid var(--hair)}
 .record .outcome {gap:11px;font-weight:640}
@@ -193,11 +210,12 @@ main {width:var(--rail);margin:0 auto 64px;min-width:0}
 
 /* Merchant desk, receipts and wallet setup */
 .shop-banner {border-radius:var(--radius);padding:32px 38px;min-height:190px;display:flex;align-items:center}
-.shop-banner img {position:absolute;right:0;bottom:0;width:47%;height:100%;object-fit:cover;object-position:50% 72%;mask-image:linear-gradient(90deg,transparent,black 37%);z-index:-1}
-.shop-banner .stamp {color:#ffc192;margin-bottom:9px}
-.shop-banner p {margin-top:8px;color:#e6eee6}
-.shop-banner>div {max-width:55%}
-.shop-banner h2 {font-size:36px}
+.shop-banner .engraving {width:min(56%,480px);top:1%;bottom:auto;mask-image:linear-gradient(90deg,transparent,#000 42%)}
+.shop-banner .stamp {color:#315442;margin-bottom:9px}
+.shop-banner p {margin-top:8px}
+.shop-info {max-width:55%}
+.shop-banner h2 {font-size:36px;display:flex;align-items:center;gap:10px}
+.shop-banner h2 svg {width:1em;height:1em}
 .columns {display:grid;grid-template-columns:minmax(0,.87fr) minmax(0,1.13fr);gap:22px;align-items:start;margin-bottom:20px}
 .shop-banner+.columns {margin-top:22px}
 .archive {display:grid;gap:20px;min-width:0}
@@ -302,7 +320,7 @@ code,pre,.mono {font:440 13px/1.55 var(--mono);overflow-wrap:anywhere;letter-spa
   .row,.breakdown {font-size:14px}
   .amount {font-size:58px}
   .bill {padding:30px 25px}
-  .scene {height:auto;width:100%;mask-image:linear-gradient(0deg,black 65%,transparent 100%)}
+  .invoice-row {grid-template-columns:1fr .9fr .8fr 1.3fr;font-size:14px;padding:16px}
   .record {grid-template-columns:1fr 1.3fr auto}
   .ledger {display:none}
   .columns {grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
@@ -316,7 +334,6 @@ code,pre,.mono {font:440 13px/1.55 var(--mono);overflow-wrap:anywhere;letter-spa
   .total {font-size:16px}
   .total strong {font-size:19px}
   .row>span,.breakdown>span {gap:8px}
-  .hint {margin-left:-12px}
 }
 @media (max-width:800px) {
   :root {--rail: min(calc(100% - 36px),650px);--radius:14px}
@@ -335,17 +352,19 @@ code,pre,.mono {font:440 13px/1.55 var(--mono);overflow-wrap:anywhere;letter-spa
   .ref {font-size:11px;padding:6px 7px;gap:5px}
   .page-title {gap:10px}
   .tool-actions .soft {display:none}
+  .tool-actions a.soft[href="FirstSpend.mp4"] {display:flex;color:var(--ink);font-size:13px;gap:6px}
+  .tool-actions a.soft[href="FirstSpend.mp4"] + [data-act=live] {display:none}
   .outline {font-size:13px;min-height:36px;padding:7px 11px;gap:6px}
   .outline svg {width:15px;height:15px}
   .ticket {display:block}
   .left {border-right:0;min-height:clamp(162px,40vw,232px)}
-  .scene {right:0;left:auto;width:68%;height:100%;object-fit:cover;object-position:50% 81%;mask-image:linear-gradient(90deg,transparent,black 36%)}
-  .left:before {background:linear-gradient(90deg,#031f1dd4,transparent 72%)}
+  .left .engraving {width:71%;bottom:-28%;mask-image:linear-gradient(90deg,transparent 4%,#000 44%)}
+  .left .sun {left:54%;top:16%;width:32%}
   .bill {padding:clamp(20px,4.9vw,32px)}
   .payee {gap:8px}
-  .payee svg {width:19px;height:19px}
+  .payee svg {width:22px;height:22px}
   .payee #shop {font-size:20px}
-  .amount {font-size:clamp(46px,10vw,65px);line-height:1.1;margin-top:5px;letter-spacing:-.055em}
+  .amount {font-size:clamp(46px,10vw,65px);line-height:1.1;margin-top:5px}
   .amount small {display:block;margin:4px 0 0}
   .right {min-height:0;padding:clamp(21px,5.2vw,32px)}
   .right h2 {font-size:26px}
@@ -361,6 +380,10 @@ code,pre,.mono {font:440 13px/1.55 var(--mono);overflow-wrap:anywhere;letter-spa
   .activity {margin-top:15px}
   .activity h2 {font-size:20px}
   .activity-heading {margin-bottom:7px}
+  .invoice-row {grid-template-columns:1fr auto;gap:3px 8px}
+  .invoice-row .mono {grid-area:2/1;font-size:11px;padding-left:29px}
+  .invoice-state {font-size:12px;gap:4px}
+  .invoice-row b {text-align:right}
   .record {grid-template-columns:1fr auto;gap:4px 10px;padding:16px 18px}
   .record .detail {grid-column:1/-1;grid-row:2;padding-left:29px;font-size:13px}
   .tx {font-size:12px;gap:5px}
@@ -368,8 +391,8 @@ code,pre,.mono {font:440 13px/1.55 var(--mono);overflow-wrap:anywhere;letter-spa
   .columns {display:flex;flex-direction:column;align-items:stretch}
   .shop-banner {padding:23px;min-height:153px}
   .shop-banner h2 {font-size:27px}
-  .shop-banner>div {max-width:67%}
-  .shop-banner img {mask-image:linear-gradient(90deg,transparent,#000 66%)}
+  .shop-info {max-width:59%}
+  .shop-banner .engraving {width:62%;top:auto;bottom:-14%;mask-image:linear-gradient(90deg,transparent 18%,#000 60%)}
   .shop-banner p {font-size:14px}
   .paper {padding:22px}
   .paper h2 {font-size:22px}
@@ -384,6 +407,10 @@ code,pre,.mono {font:440 13px/1.55 var(--mono);overflow-wrap:anywhere;letter-spa
   .toolbar h1 {font-size:25px}
   .toolbar {padding:16px 0}
   .tool-actions .outline {font-size:13px}
+  .shop-banner {padding:20px}
+  .shop-info {max-width:80%}
+  .shop-info p {max-width:76%}
+  .shop-banner h2 {font-size:23px;gap:7px}
   .tools {flex-direction:column-reverse;justify-content:center;margin-top:4px}
   .tools .side {min-height:43px;font-size:14px}
   .sticker {min-height:28px}
@@ -426,7 +453,10 @@ code,pre,.mono {font:440 13px/1.55 var(--mono);overflow-wrap:anywhere;letter-spa
   .toolbar .ref svg {width:17px;height:17px}
   .row,.breakdown {font-size:13px}
   .row>span,.breakdown>span {gap:6px}
-  .hint {margin-left:-9px}
+  .invoice-row {padding:13px 10px;font-size:13px}
+  .invoice-row .mono {padding-left:0}
+  .invoice-state {font-size:11px}
+  .shop-banner h2 {font-size:22px}
   .row svg,.breakdown svg {width:16px;height:16px}
   .total strong {font-size:16px}
   .right {padding:17px}
@@ -444,7 +474,7 @@ code,pre,.mono {font:440 13px/1.55 var(--mono);overflow-wrap:anywhere;letter-spa
   .left {min-height:clamp(132px,28vw,155px)}
   .bill {padding-block:16px}
   .amount {margin-top:4px}
-  .scene {object-position:50% 71%}
+  .left .engraving {width:min(71%,334px);bottom:-38%}
   .right {padding-block:17px}
   .right .lede {margin-bottom:12px}
   .right .row,.right .breakdown {min-height:33px}
@@ -458,7 +488,7 @@ code,pre,.mono {font:440 13px/1.55 var(--mono);overflow-wrap:anywhere;letter-spa
   .right {padding-block:29px;min-height:465px}
   .tools {min-height:55px}
   .activity {margin-top:4px}
-  .scene {object-position:center 65%}
+  .left .engraving {bottom:min(0px,calc(100% - min(37vw,602px)))}
 }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}

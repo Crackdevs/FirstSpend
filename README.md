@@ -20,7 +20,7 @@ python run.py
 
 Open [the local checkout](http://127.0.0.1:18479/). Use a recent Chrome or Edge with WebCrypto Ed25519 support. The launcher installs the three pinned dependencies into a local virtual environment when needed. Use `python3` if required on your system. No environment variables, wallet extension, API keys, personal wallet or Node build are needed. If the port is busy, run `python run.py --port 18480`. Keep the server running.
 
-- **Immediate walkthrough** — open [FirstSpend.html](FirstSpend.html) from disk. Select **Replay the failed attempt**. The recording works offline and cannot send a payment.
+- **Immediate walkthrough** — open [FirstSpend.html](FirstSpend.html) from disk. Select **Replay the failed attempt**. Both invoices in **Merchant view** stay unpaid. Review the higher limit and replay the payment. Only the matching invoice changes to paid. **See Testnet proof** opens the complete recorded history at any point. The recording works offline and cannot send a payment.
 - **Live Testnet** — select **New invoice** in the running app. A live run needs internet access, Horizon and Friendbot. Initial wallet setup can take a minute. The shop and buyer use separate tabs. Opening a link and inspecting an invoice never funds a wallet.
 
 ## Try two bills with the same price

@@ -21,7 +21,6 @@ from orders import ClientError, DEFAULT_DB, Orders, check
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {
     "index.html": "text/html; charset=utf-8", "style.css": "text/css", "mark.svg": "image/svg+xml",
-    "cedar-market.webp": "image/webp",
     "vendor/HankenGrotesk.woff2": "font/woff2", "vendor/GeistMono.woff2": "font/woff2",
     "cedar.svg": "image/svg+xml", "vendor/Inter.woff2": "font/woff2",
     **{name: "text/javascript" for name in (

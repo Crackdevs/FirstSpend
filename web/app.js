@@ -171,7 +171,13 @@ async function safely(fn) {
     if (before !== location.hash) await route();
   }
 }
-const marketArt = 'cedar-market.webp';
+const marketArt = 'cedar.svg';
+const cedarMark = `<svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+  <path d="M16 1 4.5 14 16 9l11.5 5ZM16 12 2 23l14-5 14 5ZM16 21 1 30l13-3.5V31h4v-4.5L31 30Z"/>
+</svg>`;
+const engraving = `<div class="engraving" aria-hidden="true">
+  <div class="sun">${check}</div><img alt="" fetchpriority="high" src="${marketArt}">
+</div>`;
 const research = document.body.hasAttribute('data-study');
 const line = {
   checkout: 'M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM2 10h20M6 15h4',
@@ -237,23 +243,40 @@ function ticket() {
   app.innerHTML = (research ? '' : toolbar('Checkout', invoice, demo ? explain() + tryLive() :
     button('about', icon('slips') + 'Invoice details', 'outline'))) +
     `<article class="ticket"><section class="left">
-    <img class="scene" alt="" fetchpriority="high" src="${marketArt}">
-    <div class="bill"><div class="payee">${icon('store')}<${heading} id="shop"></${heading}></div>
+    ${engraving}
+    <div class="bill"><div class="payee">${cedarMark}<${heading} id="shop"></${heading}></div>
     <div class="amount" id="amount"></div></div>
     </section><section class="right" id="stage" aria-live="polite"></section></article>
     <div class="tools" id="tools"></div><div id="activity"></div>`;
   $('amount').innerHTML = `${num(active.amount)} <small>DEMO</small>`;
 }
+function replayInvoices() {
+  const last = latest(active);
+  const invoice = (id, result) => {
+    const state = result?.success ? 'Paid' : result ? 'Unpaid · payment stopped' : 'Unpaid';
+    return `<div class="invoice-row">
+      <span class="invoice-name">${icon('slips')}${id === active.id ? 'This checkout' : 'Other invoice'}</span>
+      <span class="mono">${ref(id)}</span><b>${units(active.amount)}</b>
+      <span class="invoice-state ${result?.success ? 'ok' : result ? 'open' : ''}">${result?.success ? check : ''}${state}</span>
+    </div>`;
+  };
+  return `<section class="activity">
+    <div class="activity-heading"><h2>Merchant view</h2>${button('proof', 'See Testnet proof' + arrow, 'soft')}</div>
+    <div class="records">${invoice(active.id, last)}${invoice(DEMO.other)}</div></section>`;
+}
 function activity() {
   if (research) return;
-  const demo = page === 'checkout';
-  const rows = demo ? [DEMO.paid, DEMO.failed] : (active.attempts || []).slice().reverse();
+  if (page === 'checkout') {
+    $('activity').innerHTML = replayInvoices();
+    return;
+  }
+  const rows = (active.attempts || []).slice().reverse();
   if (!rows.length) {
     $('activity').innerHTML = '';
     return;
   }
   $('activity').innerHTML = `<section class="activity">
-    <div class="activity-heading"><h2>${demo ? 'Recorded activity' : 'Payment activity'}</h2>
+    <div class="activity-heading"><h2>Payment activity</h2>
     ${button('history', 'View history' + arrow, 'soft')}</div>
     <div class="records">${rows.map((r) => `<div class="record">
       <span class="outcome ${r.success ? 'ok' : 'open'}">${icon(r.success ? 'success' : 'stop')}
@@ -268,6 +291,7 @@ function stage(html, more = '', done = false, running = false) {
   const demo = page === 'checkout';
   if (!$('stage')) ticket();
   $('shop').textContent = done ? 'Paid Cedar Market' : 'Pay Cedar Market';
+  $('shop').closest('.left').dataset.paid = String(done);
   $('stage').dataset.busy = String(running);
   $('stage').innerHTML = `<div class="fade">${html}</div>`;
   $('tools').innerHTML = (demo
@@ -364,7 +388,7 @@ function payment(review = false) {
   const retry =
     converting && previous?.claim === info.claim && previous.code === 'op_over_source_max' && !test;
   const price = converting
-    ? `<div class="breakdown"><span>${icon('swap')}Buy 0.60 XLM ${button('conversion', icon('info'), 'hint').replace('<button', '<button aria-label="Why buy 0.60 XLM?"')}</span><strong>−${units(quote.cost)}</strong></div>`
+    ? `<div class="breakdown"><span>${icon('swap')}${button('conversion', 'Buy 0.60 XLM' + icon('info'), 'hint').replace('<button', '<button aria-label="Why buy 0.60 XLM?"')}</span><strong>−${units(quote.cost)}</strong></div>`
     : '';
   let content;
   if (!review) {
@@ -379,7 +403,7 @@ function payment(review = false) {
       row(converting ? 'Estimated change' : 'You keep', units(estimated), 'total') +
       minor(
         converting
-          ? `You keep at least <b>${units(minimum)}</b> with a ${units(cap)} limit.`
+          ? `You keep at least <b>${units(minimum)}</b>. The conversion is capped at ${units(cap)}.`
           : info.funded
             ? 'Your wallet already covers the reserve.'
             : 'You’re using the full payout. No conversion needed.',
@@ -611,7 +635,7 @@ async function prepare(limit = '0.15', review = false) {
 }
 async function approve() {
   if (page === 'checkout') {
-    active.attempts = [DEMO.failed, DEMO.paid];
+    active.attempts.push(DEMO.paid);
     active.status = 'paid';
     return paid(DEMO.paid);
   }
@@ -849,7 +873,7 @@ async function refreshOrders(silent = false) {
 }
 function merchantBanner(description) {
   return toolbar('Merchant', '', explain() + (offline ? tryLive() : '<a class="outline" href="#checkout">View replay' + arrow + '</a>')) +
-    `<div class="shop-banner"><div>${stamp(offline ? 'Recorded invoices' : 'Stellar Testnet')}<h2>Cedar Market</h2><p>${description}</p></div><img alt="" src="${marketArt}"></div>`;
+    `<div class="shop-banner"><div class="shop-info">${stamp(offline ? 'Recorded invoices' : 'Stellar Testnet')}<h2>${cedarMark}Cedar Market</h2><p>${description}</p></div>${engraving}</div>`;
 }
 function recordedMerchant() {
   const sample = DEMO.story;
@@ -934,7 +958,9 @@ function receiptHistory(o, replayOnly = false) {
 }
 async function openHistory(id) {
   const o = id ? fromCache(id) : active;
-  if (page === 'checkout') return showProof();
+  if (page === 'checkout') return active.attempts.length === 2
+    ? showProof()
+    : dialog('Recorded receipt', receiptHistory(active, true) + primary('proof', 'Compare both recorded attempts'));
   let fresh = o;
   try {
     fresh = await api('order', { id: o.id });
@@ -1025,10 +1051,11 @@ async function receipts() {
     ${row('Change in wallet', units(DEMO.paid.buyerTokens), 'total')}
     ${primary('proof', 'Compare both attempts')}</section>`;
   const extra = `<section class="paper more-receipts">${DEMO.small ? `<h2>Small payout</h2>
-    <p>An independent sender issued a 1.04 DEMO payout.</p>
+    <p>A separate test account sent 1.04 DEMO. After paying the shop, the wallet used ${units(DEMO.small.cost)} to buy XLM.</p>
     ${row('Cedar Market', units(DEMO.small.shopTokens))}
     ${row('Converted to XLM', units(DEMO.small.cost))}
     ${row('Change in wallet', units(DEMO.small.buyerTokens))}
+    ${minor('Of the 0.60 XLM bought, 0.50 supports the trustline and 0.10 is available. The sponsor paid the network fee.')}
     <div class="actions">${DEMO.smallOrigin ? proofLink(DEMO.smallOrigin, 'External payout') : ''}${proofLink(DEMO.small.hash, 'Shop payment')}</div><div class="divider"></div>` : ''}
     <details><summary>Earlier Testnet experiments</summary>${RECORD.transactions.map((r) => proofLink(r.hash, escapeText(r.step.replaceAll('_', ' ')) + ' · ' + r.ledger)).join('')}</details></section>`;
   const local = offline ? '' : `<section class="paper"><div class="access"><h2>Your checkouts</h2>${button('refresh','Refresh')}</div>

@@ -47,7 +47,7 @@ class LocalHTTP(unittest.TestCase):
         from export import page
 
         replay = page()
-        for asset, signature in (("cedar-market.webp", b"RIFF"),
+        for asset, signature in (("cedar.svg", b"<svg"),
                                  ("vendor/GeistMono.woff2", b"wOF2"),
                                  ("vendor/HankenGrotesk.woff2", b"wOF2")):
             with self.subTest(asset=asset):

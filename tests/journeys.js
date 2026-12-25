@@ -69,6 +69,8 @@ async function run() {
   buyer.src = '/#checkout';
   await firstPage(action('review'));
   due('35.00');
+  const statuses = () => all(buyer, '.invoice-state').map(words).join(' / ');
+  assert(statuses() === 'Unpaid / Unpaid', 'Replay leaked a future payment');
   assert(words(find(buyer, '#stage')).includes('14.85 DEMO'), 'Minimum change missing');
   assert(words(find(buyer, '#stage')).includes('14.88 DEMO'), 'Estimate missing');
   await pay('conversion');
@@ -77,14 +79,26 @@ async function run() {
   await close(buyer);
   await click(buyer, '#tools ' + control('fail'));
   await firstPage(action('retry'));
+  assert(statuses() === 'Unpaid · payment stopped / Unpaid', 'A stopped replay marked an invoice paid');
   assert(words(find(buyer, '#stage')).includes('0.00 DEMO'), 'Failed attempt credited the merchant');
   await pay('retry');
   await firstPage(action('approve'));
   assert(words(find(buyer, '#stage')).includes('0.10 → 0.15'), 'Retry did not disclose the limit change');
   await pay('approve');
+  assert(statuses() === 'Paid / Unpaid', 'Replay did not isolate the matching invoice');
+  assert(find(buyer, '.left[data-paid="true"]'), 'Paid artwork missing');
   await pay('history');
   await firstPage('#pop[open] .timeitem');
   compareAttempts();
+  await close(buyer);
+  await click(buyer, '#tools ' + control('reset'));
+  await firstPage(action('review'));
+  assert(statuses() === 'Unpaid / Unpaid', 'Restart retained the previous payment');
+  await pay('review');
+  await pay('approve');
+  await pay('history');
+  await firstPage('#pop[open] .timeitem');
+  assert(all(buyer, '#pop .timeitem').length === 1, 'Direct replay added a failed attempt');
   await close(buyer);
   pass('Recorded rejection, revised limit, retry and two linked receipts');
 

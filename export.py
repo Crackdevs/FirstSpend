@@ -26,7 +26,11 @@ def public_replay():
     failed, paid = map(receipt, proof["paid"]["attempts"])
     if failed["success"] or not paid["success"] or failed["claim"] != paid["claim"]:
         raise ValueError("The demo requires a rollback and a successful retry of the same payout.")
-    replay = dict(story=order, other=proof["untouched"]["order"]["id"], failed=failed, paid=paid)
+    other = proof["untouched"]["order"]
+    if (proof["untouched"]["attempts"] or other["id"] == order["id"]
+            or any(order[k] != other[k] for k in ("amount", "shop", "issuer"))):
+        raise ValueError("The comparison needs an untouched second invoice for the same shop and price.")
+    replay = dict(story=order, other=other["id"], failed=failed, paid=paid)
     if proof.get("small"):
         replay["small"] = proof["small"]["attempts"][-1]["receipt"]
         replay["smallOrigin"] = proof["small"].get("claimOrigin")
@@ -51,9 +55,9 @@ def page():
         if path == "app.js":
             code = code.replace("const offline = location.protocol === 'file:';", "const offline = true;")
             # The checkout and merchant screens share one artwork constant.
-            if code.count("cedar-market.webp") != 1:
+            if code.count("cedar.svg") != 1:
                 raise ValueError("Use a single marketArt declaration for the Cedar Market artwork.")
-            code = code.replace("cedar-market.webp", embed("cedar-market.webp", "image/webp"))
+            code = code.replace("cedar.svg", embed("cedar.svg", "image/svg+xml"))
             assert "const offline = true;" in code
         if path == "demo.js":
             assert code == public_replay(), "Run python export.py to refresh the Testnet recording."

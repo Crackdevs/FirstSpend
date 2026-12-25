@@ -8,6 +8,8 @@
 
 Built for **Stellar Hacks Full Orbit**. The merchant is fictional. All transactions in this demo use disposable Stellar Testnet accounts and a valueless asset called DEMO. The silent video illustrates a verified run.
 
+[Try the two-minute checkout study](https://crackdevs.github.io/FirstSpend/test/) · [Study method and privacy](docs/study/README.md). The study uses a recorded payment and lets you decide whether to share your answers.
+
 ## How to run
 
 Download the source or clone this repository. From the project root, with Python 3.11 or newer, run

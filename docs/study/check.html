@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>FirstSpend study QA</title>
+<style>
+  body {font: 14px system-ui; background: #efece4; color: #163f35}
+  iframe {border:0; height:720px; vertical-align:top}
+  pre {white-space:pre-wrap}
+</style>
+<h1>Study checks · synthetic only</h1>
+<pre id="log" role="status"></pre>
+<iframe title="Small preview" width="360" id="mobile"></iframe>
+<iframe title="Mid-size preview" width="520" id="mid"></iframe>
+<script>
+async function run(frame, width, actions, kind, answer) {
+  const loaded = new Promise(resolve => frame.onload = resolve);
+  frame.width = width;
+  frame.src = 'index.html?qa=' + Math.random();
+  await loaded;
+  const doc = frame.contentDocument;
+  const get = selector => {
+    const found = doc.querySelector(selector);
+    if (!found) throw Error('Missing '+selector+' in '+doc.body.innerText.slice(0,120));
+    return found;
+  };
+  const assert = (ok, text) => {if (!ok) throw Error(text);};
+  const fits = () => assert(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth,
+    'Horizontal overflow at ' + width + ' on ' + doc.querySelector('h1').textContent);
+  const click = key => { fits(); get('[data-act="'+key+'"]').click(); fits(); };
+  const submit = obj => {
+    for (const [key,value] of Object.entries(obj)) get('#'+key).value = value;
+    get('form').requestSubmit();
+    fits();
+  };
+  await doc.fonts.ready;
+  fits();
+  if (kind === 'intro') return;
+  click('begin');
+  submit({role:'user',use:kind,seen:'new'});
+  if (kind === 'claim') submit({need:'bill',action:'paid',block:'xlm'});
+  assert(get('#title').textContent.includes('claimable'), 'Expected failed attempt');
+  for (const action of actions) click(action);
+  if (answer === 'preview') return;
+  if (answer === 'retried') {
+    assert(get('#title').textContent.includes('14.88'), 'Expected paid state');
+    click('history'); click('close'); click('answer');
+    submit({pending:'50.00',shop:'35.00',change:'14.88',cost:'xlm'});
+  } else submit({pending:'unsure',why:'other'});
+  submit({prefer:'usual',issue:'limit',again:'no'});
+  const result = get('#result').value;
+  assert(result.includes('path='+answer+' '), 'Wrong path');
+  assert(result.includes('need=') === (kind === 'claim'), 'Bad routing');
+  assert(result.includes('shop=') === (answer === 'retried'), 'Bad branch');
+  assert(result.includes('again=no'), 'Missing negative answer');
+  assert(!frame.contentWindow.performance.getEntriesByType('resource').some(r=>/^https?:/.test(r.name)), 'Unexpected network');
+  click('quit');
+  assert(!doc.querySelector('#result') && get('h1').innerText.includes('cleared'), 'Did not clear');
+  document.getElementById('log').textContent += 'PASS '+width+'px · '+kind+' · '+answer+'\n';
+}
+(async () => {
+  const f = document.getElementById('mobile');
+  await run(f, 320, ['retry','conversion','close','approve'], 'claim','retried');
+  await run(f, 360, ['retry','back','leave'], 'none','reviewed-left');
+  await run(f, 390, ['leave'], 'unwanted','left');
+  await run(f, 414, ['stop'], 'claim','stop');
+  await run(f, 768, ['retry','stop'], 'test','reviewed-stop');
+  await run(f, 1100, ['retry','back','retry','approve'], 'direct','retried');
+  await run(f,360,[], 'claim', 'preview');
+  await run(document.getElementById('mid'),520,[], 'intro','preview');
+  document.documentElement.dataset.result='passed';
+  document.getElementById('log').textContent += 'ALL PASSED';
+})().catch(e => {
+  document.documentElement.dataset.result='failed';
+  document.getElementById('log').textContent += 'FAIL '+e;
+});
+</script></html>

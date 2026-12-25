@@ -1,0 +1,35 @@
+.brand {cursor:default}
+header {max-width:1070px; min-height:68px}
+#nav button {text-decoration:underline; font-size:14px}
+#app {padding:16px 0 40px; min-height:calc(100svh - 85px)}
+.study {width:min(100%,550px); margin:0 auto; padding:clamp(19px,5vw,38px)}
+.study h1 {font-size:clamp(26px,5vw,35px); line-height:1.12; letter-spacing:-.05em; margin:8px 0 15px; font-weight:700}
+.study > p {font-size:16px; line-height:1.5; margin-bottom:16px}
+.study .kicker, .task b {color:var(--pine); font-size:12px; font-weight:700; letter-spacing:.09em; text-transform:uppercase}
+.study .kicker {margin:0 0 10px}
+.study .note {font-size:14px; color:var(--body); margin:14px 0 0}
+.study .fine {background:#eff5eb; padding:13px 16px; font-size:14px; border-radius:12px; margin:14px 0 0}
+.study select {font-size:16px; text-overflow:ellipsis; cursor:pointer}
+.study label {font-size:15px; font-weight:600; margin:17px 0 7px}
+.study textarea {resize:vertical; min-height:186px; font-size:16px; line-height:1.45}
+.study .primary {margin-top:24px; min-height:52px}
+.study :is(h1, h2):focus {outline:none}
+.study .secondary {padding:12px 4px; display:block; margin:4px auto 0; text-decoration:underline}
+.study .failnote {color:var(--rust); font-size:14px; margin-bottom:0}
+.study .seal {width:60px; height:60px; border-radius:50%; float:right; margin:0 0 10px 10px; background:var(--mint); display:grid; place-items:center; color:var(--pine); transform:rotate(8deg)}
+.seal svg {width:32px}
+.task {margin:0 0 22px; line-height:1.45; font-size:16px; text-align:center}
+.task b {display:block; margin-bottom:6px}
+.task-end {width:min(100%,460px); margin:12px auto 0; text-align:center}
+.task-end button {font-size:15px; padding:10px}
+.task-end button.primary {margin-top:0}
+.task-end button:not(.primary) {text-decoration:underline}
+.tools {justify-content:center}
+.headtools {gap:8px}
+@media(max-width:760px) {
+  header {min-height:58px}
+  #app {min-height:auto; padding-top:6px}
+  .study .seal {width:46px; height:46px}
+  .seal svg {width:26px}
+  .task {font-size:15px; margin-bottom:14px}
+}

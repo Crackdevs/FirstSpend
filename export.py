@@ -6,6 +6,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
+FONTS = ("HankenGrotesk", "GeistMono")
 
 
 def embed(path, mime):
@@ -35,7 +36,12 @@ def public_replay():
 def page():
     html = (WEB / "index.html").read_text(encoding="utf8")
     css = (WEB / "style.css").read_text(encoding="utf8")
-    css = css.replace("vendor/Inter.woff2", embed("vendor/Inter.woff2", "font/woff2"))
+    licenses = []
+    for font in FONTS:
+        path = f"vendor/{font}.woff2"
+        css = css.replace(path, embed(path, "font/woff2"))
+        license_text = (WEB / f"vendor/LICENSE-{font}.txt").read_text(encoding="utf8")
+        licenses.append(f"<!-- {font} font license\n{license_text}\n-->\n")
     html = html.replace('="mark.svg"', '="' + embed("mark.svg", "image/svg+xml") + '"')
     html = html.replace('<link rel="stylesheet" href="style.css">', "<style>" + css + "</style>")
     for path in ("vendor/stellar-sdk.min.js", "verify.js", "wallet.js"):
@@ -44,15 +50,17 @@ def page():
         code = (WEB / path).read_text(encoding="utf-8-sig")
         if path == "app.js":
             code = code.replace("const offline = location.protocol === 'file:';", "const offline = true;")
-            code = code.replace("cedar.svg", embed("cedar.svg", "image/svg+xml"))
+            # The checkout and merchant screens share one artwork constant.
+            if code.count("cedar-market.webp") != 1:
+                raise ValueError("Use a single marketArt declaration for the Cedar Market artwork.")
+            code = code.replace("cedar-market.webp", embed("cedar-market.webp", "image/webp"))
             assert "const offline = true;" in code
         if path == "demo.js":
             assert code == public_replay(), "Run python export.py to refresh the Testnet recording."
         assert "</script>" not in code.lower()
         html = html.replace(f'<script src="{path}"></script>', "<script>" + code + "</script>")
-    assert "<script src=" not in html and "vendor/Inter" not in html
-    license_text = (WEB / "vendor/LICENSE-Inter.txt").read_text(encoding="utf8")
-    return html.replace("</html>", "<!-- Inter font license\n" + license_text + "\n-->\n</html>")
+    assert "<script src=" not in html and ".woff2" not in html
+    return html.replace("</html>", "".join(licenses) + "</html>")
 
 
 if __name__ == "__main__":

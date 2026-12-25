@@ -171,21 +171,98 @@ async function safely(fn) {
     if (before !== location.hash) await route();
   }
 }
-function nav(current) {
-  $('nav').innerHTML =
-    `<a href="#merchant" ${current === 'merchant' ? 'aria-current="page"' : ''}>Merchant</a><a href="#receipts" ${current === 'receipts' ? 'aria-current="page"' : ''}>Receipts</a>` +
-    (current === 'checkout'
-      ? button('live', 'Try live ↗', 'live')
-      : `<a class="live" href="#checkout">Replay</a>`);
+const marketArt = 'cedar-market.webp';
+const research = document.body.hasAttribute('data-study');
+const line = {
+  checkout: 'M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM2 10h20M6 15h4',
+  store: 'M4 11v9h16v-9M2 8l2-5h16l2 5v1a2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5 0ZM10 20v-5h4v5',
+  slips: 'M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21ZM9 8h6M9 12h4',
+  sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5',
+  moon: 'M20.8 14.1A9 9 0 0 1 9.9 3.2 9 9 0 1 0 20.8 14.1Z',
+  help: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM9.3 9a2.8 2.8 0 0 1 5.5.7c0 2.2-2.8 2.1-2.8 4.2M12 17h.01',
+  info: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM12 11v5m0-9v.3',
+  stellar: 'M3 13.8a9.1 9.1 0 0 1 15.5-8.3M21 10.3A9.1 9.1 0 0 1 5.5 18.5M1 15.1 23 4M1 20 23 8.9',
+  external: 'M5 19 19 5M6 5h13v13',
+  wallet: 'M19 8V5a1 1 0 0 0-1.2-1L5 6A2.5 2.5 0 0 0 3 8.5V18a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a1 1 0 0 0-1-1H4M21 12h-5a2 2 0 0 0 0 4h5',
+  swap: 'M3 7h18l-4-4m4 14H3l4 4M3 17l4-4M21 7l-4 4',
+  bag: 'M4 8h16l1 13H3ZM8 10V7a4 4 0 1 1 8 0v3',
+  copy: 'M8 8h12v13H8zM4 16V3h11',
+  play: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM10 8.5v7l5.5-3.5Z',
+  book: 'M4 4h5q3 0 3 3v14q0-3-3-3H3V4Zm16 0h-5q-3 0-3 3v14q0-3 3-3h6V4Z',
+  stop: 'M12 7v6m0 4h.01M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Z',
+  success: 'M7.5 12.2 11 15.5l5.8-6.4M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Z',
+};
+const icon = name => svg(line[name]);
+const iconButton = (act, name, label) =>
+  `<button type="button" class="icon-btn" aria-label="${label}" title="${label}" data-act="${act}">${icon(name)}</button>`;
+const linkLabel = (url, title, glyph, current) =>
+  `<a href="#${url}" ${current === url ? 'aria-current="page"' : ''}>${icon(glyph)}${title}</a>`;
+function theme(mode) {
+  const light = mode === 'light';
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  document.querySelector('meta[name="theme-color"]').content = light ? '#f5f5ef' : '#101311';
+  const replayMode = offline || page === 'checkout';
+  $('utilities').innerHTML = `<span class="network">${icon('stellar')}<span class="net-name">Stellar Testnet</span>${replayMode ? '<span class="replay-mode">Replay</span>' : ''}</span>` +
+    iconButton('theme', light ? 'moon' : 'sun', light ? 'Use dark theme' : 'Use light theme') +
+    iconButton('help', 'help', 'FirstSpend help');
 }
+function nav(current) {
+  $('nav').innerHTML = linkLabel('checkout', 'Checkout', 'checkout', current === 'pay' ? 'checkout' : current) +
+    linkLabel('merchant', 'Merchant', 'store', current) + linkLabel('receipts', 'Receipts', 'slips', current);
+  theme(get('theme', 'dark'));
+}
+function help() {
+  dialog('How FirstSpend works',
+    '<p>Pay a bill from a Stellar payout that’s waiting to be claimed. FirstSpend claims it and pays the exact invoice in one transaction.</p>' +
+    '<h3>What if I have no spare XLM?</h3><p>When you need a new trustline to keep your change, part of the payout buys XLM for your wallet. You set the most you’ll spend on that conversion.</p>' +
+    '<h3>What if the price moves?</h3><p>If the conversion costs more than your limit, the payment rolls back. The merchant receives nothing and the payout stays claimable.</p>' +
+    '<h3>Is this real money?</h3><p>No. The replay shows recorded Stellar Testnet transactions. The local prototype uses disposable accounts and a test asset called DEMO.</p>' +
+    '<div class="actions"><a href="https://github.com/Crackdevs/FirstSpend" target="_blank" rel="noreferrer">Source and setup ↗</a>' +
+    (offline && location.protocol === 'https:' ? '<a href="FirstSpend.mp4" target="_blank" rel="noreferrer">Watch the walkthrough ↗</a>' : '') + '</div>' +
+    primary('close', 'Got it'));
+}
+function toolbar(title, sub, actions) {
+  return `<div class="toolbar"><div class="page-title"><h1>${title}</h1>${sub}</div><div class="tool-actions">${actions}</div></div>`;
+}
+const explain = () => offline && location.protocol === 'https:'
+  ? '<a class="soft" href="FirstSpend.mp4" target="_blank" rel="noreferrer">' + icon('play') + 'Watch demo</a>'
+  : button('guide', icon('book') + 'How to test', 'soft');
+const tryLive = () => button('live', (offline ? 'Run locally' : 'New invoice') + icon('external'), 'outline');
 function ticket() {
-  app.className = '';
-  app.innerHTML = `<article class="ticket"><section class="left">
- <div class="meta"><span id="ref"></span><svg viewBox="0 0 30 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 18h24M1 21h28M4 15a11 9 0 0 1 22 0q-9 0-12-2T4 15ZM15 0v3M5 2l2 3m18-3-2 3"/></svg></div>
- <h1 id="shop"></h1><div class="amount" id="amount"></div><img class="scene" alt="" src="cedar.svg">
- </section><div class="seam"></div><section class="right" id="stage" aria-live="polite"></section></article><div class="tools" id="tools"></div>`;
-  $('ref').textContent = 'INVOICE  /  ' + ref(active.id);
+  const demo = page === 'checkout';
+  const heading = research ? 'h1' : 'h2';
+  app.className = 'checkout';
+  const invoice = button('copy', ref(active.id) + icon('copy'), 'ref', active.id)
+    .replace('<button', '<button title="Copy invoice ID" aria-label="Copy invoice ID ' + ref(active.id) + '"');
+  app.innerHTML = (research ? '' : toolbar('Checkout', invoice, demo ? explain() + tryLive() :
+    button('about', icon('slips') + 'Invoice details', 'outline'))) +
+    `<article class="ticket"><section class="left">
+    <img class="scene" alt="" fetchpriority="high" src="${marketArt}">
+    <div class="bill"><div class="payee">${icon('store')}<${heading} id="shop"></${heading}></div>
+    <div class="amount" id="amount"></div></div>
+    </section><section class="right" id="stage" aria-live="polite"></section></article>
+    <div class="tools" id="tools"></div><div id="activity"></div>`;
   $('amount').innerHTML = `${num(active.amount)} <small>DEMO</small>`;
+}
+function activity() {
+  if (research) return;
+  const demo = page === 'checkout';
+  const rows = demo ? [DEMO.paid, DEMO.failed] : (active.attempts || []).slice().reverse();
+  if (!rows.length) {
+    $('activity').innerHTML = '';
+    return;
+  }
+  $('activity').innerHTML = `<section class="activity">
+    <div class="activity-heading"><h2>${demo ? 'Recorded activity' : 'Payment activity'}</h2>
+    ${button('history', 'View history' + arrow, 'soft')}</div>
+    <div class="records">${rows.map((r) => `<div class="record">
+      <span class="outcome ${r.success ? 'ok' : 'open'}">${icon(r.success ? 'success' : 'stop')}
+      <span>${r.success ? 'Payment confirmed' : 'Payment stopped'}</span></span>
+      <span class="detail">${r.success ? 'Cedar Market received ' + units(r.invoice) :
+        r.code === 'op_over_source_max' ? 'Conversion exceeded ' + units(r.cap) : 'The shop received nothing'}</span>
+      <span class="ledger">Ledger ${escapeText(r.ledger)}</span>
+      <a class="tx" href="${horizon}${escapeText(r.hash)}" target="_blank" rel="noreferrer" aria-label="Open transaction ${escapeText(short(r.hash))} on Stellar Testnet">${short(r.hash, 6)}${icon('external')}</a>
+    </div>`).join('')}</div></section>`;
 }
 function stage(html, more = '', done = false, running = false) {
   const demo = page === 'checkout';
@@ -193,14 +270,17 @@ function stage(html, more = '', done = false, running = false) {
   $('shop').textContent = done ? 'Paid Cedar Market' : 'Pay Cedar Market';
   $('stage').dataset.busy = String(running);
   $('stage').innerHTML = `<div class="fade">${html}</div>`;
-  $('tools').innerHTML =
-    (demo
-      ? `<span class="sticker">${replay}Stellar Testnet replay · No funds move</span>`
-      : `<span class="sticker live">Stellar Testnet · DEMO has no cash value</span>`) +
-    `<div class="sidegroup">${more}${button('about', demo ? 'How it works' : 'Invoice details', 'side')}</div>`;
+  $('tools').innerHTML = (demo
+      ? `<span class="sticker">${icon('play')}Testnet replay <span>·</span> No funds move</span>`
+      : `<span class="sticker">${icon('stellar')}Stellar Testnet · DEMO has no cash value</span>`) +
+    `<div class="sidegroup">${more}</div>`;
+  activity();
   if (!running && $('title') && document.activeElement === document.body)
     $('title').focus({ preventScroll: true });
-  if (scrollY > 35) window.scrollTo(0, 0);
+  if (scrollY > 35 && !research) {
+    if (innerWidth < 800) $('stage').scrollIntoView({ block: 'start' });
+    else window.scrollTo(0, 0);
+  }
 }
 function progress(title, desc, n) {
   stage(
@@ -269,7 +349,7 @@ function conversion() {
       row('Reserved to hold DEMO', '0.50 XLM') +
       row('Available to use', '0.10 XLM') +
       `<p>Stellar requires a trustline to hold your change. It ties up 0.50 XLM in this example. The remaining 0.10 XLM is a buffer.</p><p>The demo supplies the offer. Live checkout reads the direct route from Stellar. The conversion is skipped if the buyer has enough XLM or uses the whole payout.</p>` +
-      primary('close', 'Back to receipt'),
+      primary('close', 'Back to checkout'),
   );
 }
 function payment(review = false) {
@@ -284,22 +364,22 @@ function payment(review = false) {
   const retry =
     converting && previous?.claim === info.claim && previous.code === 'op_over_source_max' && !test;
   const price = converting
-    ? `<div class="breakdown">Buy 0.60 XLM ${button('conversion', 'i', 'hint').replace('<button', '<button aria-label="Why buy 0.60 XLM?"')}<strong>−${units(quote.cost)}</strong></div>`
+    ? `<div class="breakdown"><span>${icon('swap')}Buy 0.60 XLM ${button('conversion', icon('info'), 'hint').replace('<button', '<button aria-label="Why buy 0.60 XLM?"')}</span><strong>−${units(quote.cost)}</strong></div>`
     : '';
   let content;
   if (!review) {
     content =
       intro(
-        'Your payout covers it.',
-        `Pay straight from your pending ${Number(info.total)} DEMO. No XLM top-up needed.`,
+        'Spend it while it’s pending.',
+        `Claim your ${Number(info.total)} DEMO payout and pay the shop in one step.`,
       ) +
-      row('Pending payout', units(info.total)) +
-      row('Cedar Market', '−' + units(invoice)) +
+      row(icon('wallet') + 'Pending payout', units(info.total), 'balance') +
+      row(icon('bag') + 'Cedar Market', '−' + units(invoice)) +
       price +
-      row(converting ? 'Estimated change' : 'Change in wallet', units(estimated), 'total') +
+      row(converting ? 'Estimated change' : 'You keep', units(estimated), 'total') +
       minor(
         converting
-          ? `Minimum change at your limit &nbsp;<b>${units(minimum)}</b>`
+          ? `You keep at least <b>${units(minimum)}</b> with a ${units(cap)} limit.`
           : info.funded
             ? 'Your wallet already covers the reserve.'
             : 'You’re using the full payout. No conversion needed.',
@@ -312,15 +392,15 @@ function payment(review = false) {
     const description = test
       ? 'This is a real Testnet attempt. The current quote exceeds your limit. If the price falls enough before settlement, the shop will be paid.'
       : retry
-        ? 'You’re reviewing the same claim with a new conversion limit. Check the quote before you approve.'
-        : `You’ll use your ${units(info.total)} payout once. The shop receives exactly ${units(invoice)} if the payment goes through.`;
+        ? 'The quote was above your last limit. Check the new maximum before you retry.'
+        : `Cedar Market gets ${units(invoice)} from your ${units(info.total)} payout if this payment goes through.`;
     content =
       (test ? stamp('Intentional failure test', 'warning') : '') +
       intro(
-        test ? 'Test your price limit.' : retry ? 'Same payout. Higher limit.' : 'Review your payment.',
+        test ? 'Test your price limit.' : retry ? 'Review the new limit' : 'Review payment',
         description,
       ) +
-      row('Cedar Market', units(invoice)) +
+      row(icon('bag') + 'Cedar Market', units(invoice)) +
       price +
       (converting ? row('Conversion limit', (retry ? `${previous.cap} → ` : '') + units(cap)) : '') +
       row('Network fee', 'Paid by sponsor') +
@@ -344,7 +424,7 @@ function payment(review = false) {
   const side = review
     ? ''
     : demo
-      ? button('fail', replay + ' Replay the failed attempt first', 'side')
+      ? button('fail', replay + ' Replay the failed attempt', 'side')
       : converting && Number(quote.cost) > 0.1
         ? button('test', 'Test a lower limit', 'side')
         : '';
@@ -390,7 +470,7 @@ function paid(r) {
     stamp(check + 'Payment confirmed · ' + r.ledger, 'paid') +
       intro(
         own ? `You kept ${change}.` : 'Invoice paid.',
-        `Cedar Market received ${units(r.invoice)}${retried ? ' from the same payout that survived the earlier attempt' : ''}.`,
+        `Cedar Market received ${units(r.invoice)}${retried ? ' from the payout preserved in the earlier attempt' : ''}.`,
       ) +
       row('Payout claimed', units(r.total)) +
       (r.cap ? row('Converted to 0.60 XLM', units(r.cost)) : '') +
@@ -426,8 +506,8 @@ function setup() {
   stage(
     stamp('Live checkout · Testnet') +
       intro(
-        'Spend it while it’s pending.',
-        'Use a disposable wallet to claim a payout and pay Cedar Market in one transaction.',
+        'Set up a test payout',
+        'Choose a payout for a disposable wallet. You’ll review the payment before you sign.',
       ) +
       `<form id="start"><label for="payout">Pending payout</label><div class="amountbox"><input id="payout" inputmode="decimal" autocomplete="off" maxlength="5" value="${preferred}" required><span>DEMO</span></div>
  <div class="inline">${button('exact', 'Match the invoice', 'quiet')}${button('default', 'Use 50 DEMO', 'quiet')}</div>
@@ -768,17 +848,18 @@ async function refreshOrders(silent = false) {
   $('sync').textContent = 'Updated ' + new Date().toLocaleTimeString();
 }
 function merchantBanner(description) {
-  return `<div class="shop-banner"><div>${stamp(offline ? 'Merchant · Recorded Testnet' : 'Merchant · Stellar Testnet')}<h1>Cedar Market</h1><p>${description}</p></div><img alt="" src="cedar.svg"></div>`;
+  return toolbar('Merchant', '', explain() + (offline ? tryLive() : '<a class="outline" href="#checkout">View replay' + arrow + '</a>')) +
+    `<div class="shop-banner"><div>${stamp(offline ? 'Recorded invoices' : 'Stellar Testnet')}<h2>Cedar Market</h2><p>${description}</p></div><img alt="" src="${marketArt}"></div>`;
 }
 function recordedMerchant() {
   const sample = DEMO.story;
   app.innerHTML =
-    merchantBanner('Two matching prices. One paid invoice.') +
-    `<div class="columns"><section class="paper"><h2>Payment confirmed</h2><p>One claim survived the first attempt and paid only the selected invoice on retry.</p>
+    merchantBanner('Two invoices for 35 DEMO. Only the matching one was paid.') +
+    `<div class="columns"><section class="paper"><h2>Payment confirmed</h2><p>A price limit stopped the first attempt. The buyer raised the limit and paid with the same payout.</p>
     ${row('Paid to the shop', units(sample.amount), 'total')}
     ${primary('proof', 'Compare both attempts')}
-    ${under(button('live', 'Run it on Testnet ↗'))}</section>
-    <section class="paper"><h2>Recorded order book</h2><p>These are the two 35 DEMO bills at capture time.</p>
+    ${under(button('live', 'Set up a live test ↗'))}</section>
+    <section class="paper"><h2>Invoices (2)</h2><p>Recorded at the end of this Testnet run.</p>
     <article class="orderItem">${row(ref(sample.id), '35.00 DEMO')}<strong class="ok">Paid · Ledger ${DEMO.paid.ledger}</strong>
     ${proofLink(DEMO.paid.hash, 'See the payment')}</article>
     <article class="orderItem">${row(ref(DEMO.other), '35.00 DEMO')}<strong class="open">Unpaid at capture</strong>
@@ -788,7 +869,7 @@ async function merchant() {
   app.className = 'workspace';
   if (offline) return recordedMerchant();
   app.innerHTML =
-    merchantBanner('Collect a payment and verify it directly on Stellar.') +
+    merchantBanner('Create a bill, share its link and verify the payment on Stellar.') +
     `
  <div class="columns">${amountForm()}<div class="paper"><div class="access"><h2 id="count">Invoices</h2>${button('reloadOrders', 'Refresh')}</div><p id="sync" class="minor" role="status">Opening your invoices…</p><div id="orders"></div></div></div>` +
     minor(
@@ -935,12 +1016,25 @@ function showProof() {
 }
 async function receipts() {
   app.className = 'workspace';
-  app.innerHTML = `<div class="sheet">${stamp('Receipts · Stellar Testnet')}<h1>Payment history</h1><p class="lede">Follow each invoice from its first attempt to its last confirmed result.</p>
- <section class="paper"><div class="access"><h2>Your checkouts</h2>${offline ? '' : button('refresh', 'Refresh')}</div>
- <div id="receipts">${minor(offline ? 'Live receipts are available in the local checkout.' : 'Checking this browser’s invoices…')}</div></section>
- <section class="paper" style="margin-top:22px"><h2>Recorded proof</h2><p>One pending payout, one rejected conversion, one successful payment.</p>
- ${primary('proof', 'Compare both attempts')}${DEMO.small ? `<div class="divider"></div><h2>A smaller payout</h2><p>An external sender created a 1.04 DEMO claim. Cedar Market received 0.80 DEMO. The buyer kept 0.12 DEMO and converted 0.12 into 0.60 XLM.</p><div class="actions">${DEMO.smallOrigin ? proofLink(DEMO.smallOrigin, 'External payout') : ''}${proofLink(DEMO.small.hash, 'Shop payment')}</div>` : ''}
- <div class="divider"></div><details><summary>Earlier Testnet experiments</summary>${RECORD.transactions.map((r) => proofLink(r.hash, escapeText(r.step.replaceAll('_', ' ')) + ' · ' + r.ledger)).join('')}</details></section></div>`;
+  const proof = `<section class="paper">
+    <div class="access"><h2>Recorded checkout</h2><span class="ok">${icon('success')}Paid</span></div>
+    <p class="receipt-desc">Cedar Market · ${ref(DEMO.story.id)}</p>
+    ${row('Pending payout', units(DEMO.paid.total))}
+    ${row('Paid to the shop', units(DEMO.paid.invoice))}
+    ${row('Converted to XLM', units(DEMO.paid.cost))}
+    ${row('Change in wallet', units(DEMO.paid.buyerTokens), 'total')}
+    ${primary('proof', 'Compare both attempts')}</section>`;
+  const extra = `<section class="paper more-receipts">${DEMO.small ? `<h2>Small payout</h2>
+    <p>An independent sender issued a 1.04 DEMO payout.</p>
+    ${row('Cedar Market', units(DEMO.small.shopTokens))}
+    ${row('Converted to XLM', units(DEMO.small.cost))}
+    ${row('Change in wallet', units(DEMO.small.buyerTokens))}
+    <div class="actions">${DEMO.smallOrigin ? proofLink(DEMO.smallOrigin, 'External payout') : ''}${proofLink(DEMO.small.hash, 'Shop payment')}</div><div class="divider"></div>` : ''}
+    <details><summary>Earlier Testnet experiments</summary>${RECORD.transactions.map((r) => proofLink(r.hash, escapeText(r.step.replaceAll('_', ' ')) + ' · ' + r.ledger)).join('')}</details></section>`;
+  const local = offline ? '' : `<section class="paper"><div class="access"><h2>Your checkouts</h2>${button('refresh','Refresh')}</div>
+    <div id="receipts">${minor('Checking this browser’s invoices…')}</div></section>`;
+  app.innerHTML = toolbar('Receipts', '', explain() + '<a class="outline" href="#checkout">Back to checkout' + arrow + '</a>') +
+    `<div class="columns">${local || proof}<div class="archive">${local ? proof : ''}${extra}</div></div>`;
   if (offline) return;
   const ids = get('visited', []).filter((id) => orderPattern.test(id));
   const all = await Promise.all(
@@ -966,7 +1060,7 @@ async function clipboard(text) {
   try {
     await navigator.clipboard.writeText(text);
     if ($('pop').open) closeDialog();
-    notice('Copied');
+    notice('Copied to clipboard');
   } catch {
     dialog('Copy this text', `<code class="copytext">${escapeText(text)}</code>`);
   }
@@ -977,6 +1071,21 @@ function go(to) {
 }
 async function act(key, value) {
   switch (key) {
+    case 'theme': {
+      const mode = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+      save('theme', mode);
+      theme(mode);
+      document.querySelector('[data-act="theme"]').focus({ preventScroll: true });
+      return;
+    }
+    case 'guide':
+      return dialog('Try the recorded checkout',
+        '<h3>1. Stop the first payment</h3><p>Choose “Replay the failed attempt”. The conversion costs more than the buyer allowed. Check what happened to the payout.</p>' +
+        '<h3>2. Review the new limit</h3><p>Compare the quote with the new limit. Replay the payment or leave the payout unclaimed.</p>' +
+        '<h3>3. Check the receipt</h3><p>Compare the two attempts and open their Stellar records. Both refer to the same payout.</p>' +
+        (page === 'checkout' ? primary('close', 'Back to checkout') : '<a class="primary" href="#checkout">Open checkout' + arrow + '</a>'));
+    case 'help':
+      return help();
     case 'close':
       return closeDialog();
     case 'about':

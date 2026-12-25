@@ -18,6 +18,7 @@ def build():
     html = prefix + js + "\n</script>" + tail.split("</script>", 1)[1]
     html = html.replace('href="#checkout" aria-label="FirstSpend recorded checkout"', '')
     html = html.replace('aria-label="Workspace"', 'aria-label="Study"')
+    html = html.replace('<body>', '<body data-study>')
     html = html.replace("Pay from a pending payout", "Checkout study")
     css = (HERE / "study.css").read_text(encoding="utf8")
     policy = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "

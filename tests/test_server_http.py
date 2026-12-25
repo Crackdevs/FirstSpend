@@ -42,6 +42,20 @@ class LocalHTTP(unittest.TestCase):
         headers, data = request.output.getvalue().split(b"\r\n\r\n", 1)
         return int(headers.split()[1]), data
 
+    def test_checkout_assets_match_offline_replay(self):
+        import base64
+        from export import page
+
+        replay = page()
+        for asset, signature in (("cedar-market.webp", b"RIFF"),
+                                 ("vendor/GeistMono.woff2", b"wOF2"),
+                                 ("vendor/HankenGrotesk.woff2", b"wOF2")):
+            with self.subTest(asset=asset):
+                status, body = self.request("/" + asset)
+                self.assertEqual(status, 200)
+                self.assertTrue(body.startswith(signature))
+                self.assertEqual(replay.count(base64.b64encode(body).decode("ascii")), 1)
+
     def test_qr_is_local_and_only_encodes_public_invoice_link(self):
         secret = "e" * 64
         for host, origin, proxy in (("127.0.0.1:18479", "http://127.0.0.1:18479", None),

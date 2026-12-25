@@ -20,8 +20,8 @@ python run.py
 
 Open [the local checkout](http://127.0.0.1:18479/). Use a recent Chrome or Edge with WebCrypto Ed25519 support. The launcher installs the three pinned dependencies into a local virtual environment when needed. Use `python3` if required on your system. No environment variables, wallet extension, API keys, personal wallet or Node build are needed. If the port is busy, run `python run.py --port 18480`. Keep the server running.
 
-- **Immediate walkthrough** — open [FirstSpend.html](FirstSpend.html) from disk. Select **Replay the failed attempt first**. The recording works offline and cannot send a payment.
-- **Live Testnet** — select **Try live** in the running app. A live run needs internet access, Horizon and Friendbot. Initial wallet setup can take a minute. The shop and buyer use separate tabs. Opening a link and inspecting an invoice never funds a wallet.
+- **Immediate walkthrough** — open [FirstSpend.html](FirstSpend.html) from disk. Select **Replay the failed attempt**. The recording works offline and cannot send a payment.
+- **Live Testnet** — select **New invoice** in the running app. A live run needs internet access, Horizon and Friendbot. Initial wallet setup can take a minute. The shop and buyer use separate tabs. Opening a link and inspecting an invoice never funds a wallet.
 
 ## Try two bills with the same price
 
@@ -65,4 +65,6 @@ Our [public USDC snapshot](docs/market-snapshot.json) found 2,001 outstanding ba
 
 The server supplies the demo shop, issuer, temporary reserve sponsor and test offers. Horizon quotes a live route against seeded liquidity. Sponsor fees and artificial token prices are illustrative. The buyer trusts the served code and merchant identity. The server runs on loopback. QR links on localhost work on that computer. The [engineering notes](docs/ENGINEERING.md) cover private HTTPS use, key recovery, failure states and production gaps.
 
-[MIT](LICENSE) for the original project. The [bundled Stellar SDK](web/vendor/stellar-sdk-source.txt) and [Inter](web/vendor/LICENSE-Inter.txt) retain their own licenses.
+Run `python export.py` to rebuild the offline checkout from the recorded proof. The single HTML file includes the Cedar Market artwork and both local fonts, [Hanken Grotesk](web/vendor/LICENSE-HankenGrotesk.txt) and [Geist Mono](web/vendor/LICENSE-GeistMono.txt). Neither font requires a network request.
+
+The original project uses the [MIT license](LICENSE). The [bundled Stellar SDK](web/vendor/stellar-sdk-source.txt), the two checkout fonts and the legacy [Inter](web/vendor/LICENSE-Inter.txt) font retain their own licenses.

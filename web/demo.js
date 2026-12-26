@@ -61,5 +61,58 @@ const DEMO = {
     "code": "tx_success",
     "cost": "0.1200000"
   },
-  "smallOrigin": "0ff28490263636f5cd41731396dc246907e2a71c2c92c1947657992fd7dc7e40"
+  "smallOrigin": "0ff28490263636f5cd41731396dc246907e2a71c2c92c1947657992fd7dc7e40",
+  "wallet": {
+    "opening": "ad871bf4ca4fd1b405d9bf3c6107e1bbba45d3e3341ad292112230257aa65e81",
+    "first": {
+      "hash": "e2eb5cf10280e64a5b36f7b2c7dbb4fc4793a5a1506273e949914f6e44c5d0bd",
+      "ledger": 6443480,
+      "success": true,
+      "claimAvailable": false,
+      "buyerTokens": "0.0100000",
+      "buyerXlm": "1.5000000",
+      "shopTokens": "0.9600000",
+      "sponsoring": 0,
+      "fee": "700",
+      "code": "tx_success",
+      "cost": "0.0700000",
+      "xlm": "0.3500000",
+      "invoice": "0.96",
+      "orderId": "784979e6e0be0e0068ecd3290ec46d1c",
+      "cap": "0.08",
+      "funded": false,
+      "total": "1.04",
+      "claim": "000000002f4d37d31ad15dcf5ff8c686345f918e70e66b0277c704decfd9090c2501eba6",
+      "buyer": "GB77UEZGZWTL5XDIBBWBRYD6EQIW7CBKIHGOAOVUY6HTSWULYBHUEK6T",
+      "quotedCost": "0.0700000"
+    },
+    "again": {
+      "hash": "9733685d5d01e910976c7d0e64271e41fae55de1e0581d4abeedc6810c976771",
+      "ledger": 6443483,
+      "success": true,
+      "claimAvailable": false,
+      "buyerTokens": "0.0000000",
+      "buyerXlm": "1.5000000",
+      "shopTokens": "1.0400000",
+      "sponsoring": 0,
+      "fee": "200",
+      "code": "tx_success",
+      "cost": "0.0000000",
+      "xlm": "0.0000000",
+      "invoice": "1.04",
+      "orderId": "5773fe5b0c79155f028ca20cee974657",
+      "cap": null,
+      "funded": true,
+      "total": "1.04",
+      "claim": "0000000017c6606d41450ee13f71ebfa70aa30ad88aee4e0d48fdb567a39c3ca2febe7ba",
+      "buyer": "GB77UEZGZWTL5XDIBBWBRYD6EQIW7CBKIHGOAOVUY6HTSWULYBHUEK6T",
+      "quotedCost": "0.00"
+    },
+    "payout": "1acaf4ea3eb90aefb1269cee044aa24b1f10bacf9c5427694f0675b8eefa3575",
+    "returned": {
+      "hash": "e9d4d8d93245e32fbd18362cb9c2422a72c210ea5913f177d6cececcb7a502a9",
+      "success": true,
+      "ledger": 6443498
+    }
+  }
 };

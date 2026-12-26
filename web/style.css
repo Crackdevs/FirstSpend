@@ -280,6 +280,9 @@ dialog h3 {font-size:18px;margin-top:22px}
 dialog p {margin-top:11px;color:var(--secondary);font-size:15px;line-height:1.55}
 dialog hr {border:0;border-top:1px solid var(--hair);margin:20px 0}
 dialog .quiet {margin-top:8px}
+.readback {margin-block:18px;padding-block:16px;border-block:1px solid var(--hair)}
+.readback .minor {margin-top:8px;font-size:14px}
+.readback .minor.ok {color:var(--green)}
 dialog .proof {display:inline-flex;align-items:center;min-height:38px}
 code,pre,.mono {font:440 13px/1.55 var(--mono);overflow-wrap:anywhere;letter-spacing:0}
 .copytext,pre {display:block;padding:13px 14px;border-radius:8px;background:var(--raised);margin-block:10px;white-space:pre-wrap;user-select:all}

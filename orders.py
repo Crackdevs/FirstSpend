@@ -56,7 +56,24 @@ class Orders:
             CREATE INDEX IF NOT EXISTS by_invoice ON attempts(invoice);
             CREATE UNIQUE INDEX IF NOT EXISTS one_settlement ON attempts(invoice)
                 WHERE state IN ('pending','paid');
+            -- NULL means staged, zero means interrupted before broadcast,
+            -- positive identifies an expiry proof from that closed ledger.
+            CREATE TABLE IF NOT EXISTS unsent (
+                hash TEXT PRIMARY KEY, invoice TEXT NOT NULL REFERENCES invoices(id),
+                session TEXT NOT NULL, proof_ledger INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS unsent_by_invoice ON unsent(invoice);
         """)
+        # An outstanding marker proves the sender has not yet been authorized
+        # to broadcast. Cancel it atomically, even if an old worker is alive.
+        # Old databases never had markers. Their pending rows remain locked.
+        with self.db:
+            self.db.execute("""
+                DELETE FROM attempts WHERE state='pending' AND hash IN (
+                    SELECT hash FROM unsent WHERE proof_ledger IS NULL
+                )
+            """)
+            self.db.execute("UPDATE unsent SET proof_ledger=0 WHERE proof_ledger IS NULL")
 
     def close(self):
         with self.lock:
@@ -79,6 +96,9 @@ class Orders:
         expired = stale or order["expires"] <= time.time()
         order.update(stale=stale, status="expired" if expired else "open",
                      pendingHash=None, attempts=[])
+        order["notSubmitted"] = [r["hash"] for r in self.db.execute("""
+            SELECT hash FROM unsent WHERE invoice=? AND proof_ledger IS NOT NULL ORDER BY rowid
+        """, (order["id"],))]
         for item in self.db.execute("""
             SELECT hash, state, receipt FROM attempts WHERE invoice=? ORDER BY rowid
         """, (order["id"],)):
@@ -104,15 +124,26 @@ class Orders:
 
     def attempt(self, uid, digest, session=None):
         with self.lock:
-            row = self.db.execute("SELECT * FROM attempts WHERE invoice=? AND hash=?",
-                                  (uid, digest)).fetchone()
+            row = self.db.execute("""
+                SELECT session, context, receipt, NULL AS proof_ledger,
+                       EXISTS (SELECT 1 FROM unsent WHERE hash=attempts.hash) AS staging
+                  FROM attempts WHERE invoice=? AND hash=?
+                UNION ALL
+                SELECT session, NULL, NULL, proof_ledger, 0
+                  FROM unsent WHERE invoice=? AND hash=? AND proof_ledger IS NOT NULL
+            """, (uid, digest, uid, digest)).fetchone()
             if not row:
                 return None
             if session is not None:
                 check(row["session"] == fingerprint(session), "Wrong checkout session.", 409)
+            if row["staging"]:
+                return None, dict(pending=True, orderId=uid, hash=digest)
+            if row["proof_ledger"] is not None:
+                return None, dict(notSubmitted=True, orderId=uid, hash=digest,
+                                  proofLedger=row["proof_ledger"] or None)
             return json.loads(row["context"]), json.loads(row["receipt"]) if row["receipt"] else None
 
-    def reserve(self, order, key, context):
+    def reserve(self, order, key, context, *, staged=False):
         """The unique partial index arbitrates two buyers approving at once."""
         draft = context["prepared"]
         with self.lock, self.db:
@@ -124,12 +155,38 @@ class Orders:
                     VALUES (?, ?, ?, ?, 'pending')
                 """, (draft["hash"], order["id"], fingerprint(key),
                       json.dumps(context, allow_nan=False)))
+                if staged:
+                    self.db.execute("INSERT INTO unsent(hash, invoice, session) VALUES (?, ?, ?)",
+                                    (draft["hash"], order["id"], fingerprint(key)))
             except sqlite3.IntegrityError as exc:
                 raise ClientError("A payment is already pending or confirmed. Check the invoice.", 409) from exc
+
+    def authorize_broadcast(self, digest):
+        """Commit the uncertainty boundary immediately before the network write."""
+        with self.lock, self.db:
+            authorized = self.db.execute("""
+                DELETE FROM unsent WHERE hash=? AND proof_ledger IS NULL AND EXISTS (
+                    SELECT 1 FROM attempts WHERE hash=? AND state='pending'
+                )
+            """, (digest, digest))
+            check(authorized.rowcount == 1, "Payment interrupted. Check the invoice.", 409)
+
+    def expire_unapplied(self, uid, digest, ledger):
+        """Only after a ledger beyond maxTime proves the source sequence unused."""
+        check(type(ledger) is int and ledger > 0, "Missing expiry evidence.", 409)
+        with self.lock, self.db:
+            inserted = self.db.execute("""
+                INSERT OR IGNORE INTO unsent(hash, invoice, session, proof_ledger)
+                    SELECT hash, invoice, session, ? FROM attempts
+                    WHERE hash=? AND invoice=? AND state='pending'
+            """, (ledger, digest, uid))
+            if inserted.rowcount:
+                self.db.execute("DELETE FROM attempts WHERE hash=? AND state='pending'", (digest,))
 
     def release(self, digest):
         """Only called on definite rejection before ledger inclusion."""
         with self.lock, self.db:
+            self.db.execute("DELETE FROM unsent WHERE hash=? AND proof_ledger IS NULL", (digest,))
             self.db.execute("DELETE FROM attempts WHERE hash=? AND state='pending'", (digest,))
 
     def finalize(self, result):

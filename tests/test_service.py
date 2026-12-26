@@ -43,7 +43,14 @@ class FakeEngine:
         return dict(hash=self.digest, expires=int(time.time()) + 300, xdr="UNSIGNED",
                     cost="0.12" if cap else "0.00")
 
-    def submit(self, signature):
+    def clear_unapplied(self, hashes):
+        self.cleared = hashes
+
+    def submit(self, signature, *, before_broadcast=None):
+        if self.outcome == "crash":
+            raise RuntimeError("Interrupted before broadcast")
+        if before_broadcast:
+            before_broadcast()
         self.sends += 1
         if self.outcome == "invalid":
             raise ValueError("Declined before inclusion")
@@ -231,6 +238,69 @@ class ServiceTests(unittest.TestCase):
                          (ENV["issuer"], self.info, payment["hash"], "0.15"))
         self.assertEqual((self.engine.sends, self.lookups), (1, 1))
 
+    def test_restart_cancels_unsent_reservation_and_blocks_stale_worker(self):
+        payment = self.signed()
+        self.engine.outcome = "crash"
+        with self.assertRaisesRegex(RuntimeError, "Interrupted"):
+            self.call("submit", **payment)
+        self.assertEqual(self.engine.sends, 0)
+        self.assertEqual(self.call("order")["pendingHash"], payment["hash"])
+        self.assertTrue(self.call("verify", hash=payment["hash"])["pending"])
+        self.assertEqual(self.lookups, 0)
+        old = self.service.book
+        self.make_service()
+        digest = payment["hash"]
+        with self.assertRaisesRegex(ClientError, "interrupted"):
+            old.authorize_broadcast(digest)
+        order = self.call("order")
+        self.assertEqual((order["status"], order["pendingHash"], order["attempts"]), ("open", None, []))
+        self.assertEqual(order["notSubmitted"], [digest])
+        cancelled = dict(notSubmitted=True, orderId=self.uid, hash=digest, proofLedger=None)
+        self.assertEqual(self.call("submit", **payment), cancelled)
+        self.assert_error(409, "submit", key=self.OTHER, **payment)
+        for action in ("reconcile", "verify"):
+            self.assertEqual(self.call(action, hash=digest), cancelled)
+        self.assertEqual(self.lookups, 0)
+        self.call("start", key=self.OTHER, **dict(self.START, publicKey="2" * 64))
+        replacement = self.signed(key=self.OTHER)
+        self.assertTrue(self.call("submit", key=self.OTHER, **replacement)["success"])
+        self.assertEqual(self.call("order")["status"], "paid")
+        self.assertEqual(self.call("reconcile", hash=digest), cancelled)
+
+    def test_expired_broadcast_needs_positive_proof_to_unlock(self):
+        payment = self.signed()
+        self.engine.outcome = self.outcome = "pending"
+        with self.assertRaises(Pending):
+            self.call("submit", **payment)
+        digest = payment["hash"]
+        with patch("recovery.unapplied_ledger", return_value=None) as proof:
+            with self.assertRaises(Pending):
+                self.call("reconcile", hash=digest)
+            proof.assert_not_called()
+            with patch("server.time.time", return_value=time.time() + 400):
+                with self.assertRaises(Pending):
+                    self.call("reconcile", hash=digest)
+                self.assertEqual(self.call("order")["pendingHash"], digest)
+                self.assert_error(409, "prepare", **self.PLAN)
+                proof.return_value = 12345
+                result = self.call("reconcile", hash=digest)
+        self.assertEqual(result, dict(notSubmitted=True, orderId=self.uid, hash=digest, proofLedger=12345))
+        self.assertEqual(self.call("order")["status"], "open")
+        self.assertEqual(self.call("order")["attempts"], [])
+        self.assertNotEqual(payment, self.signed())
+        self.assertEqual(self.engine.cleared, [digest])
+        self.assertEqual(self.engine.sends, 1)
+
+    def test_legacy_pending_never_auto_unlocked_at_restart(self):
+        payment = self.signed()
+        session = self.service.sessions[self.KEY]
+        context = dict(info=session.info, prepared=session.draft, cap=session.cap)
+        self.service.book.reserve(self.call("order"), self.KEY, context)
+        self.service.book.close()
+        self.make_service()
+        self.assertEqual(self.call("order")["pendingHash"], payment["hash"])
+        self.assertTrue(self.call("reconcile", hash=payment["hash"])["success"])
+
     def test_identically_priced_orders_verify_separately_after_restart(self):
         other = self.issue("35")
         self.assertNotEqual(self.uid, other["id"])
@@ -289,10 +359,19 @@ class ServiceTests(unittest.TestCase):
         self.assert_error(400, "prepare", **request, cap="0.10")
         self.assertTrue(self.call("prepare", **request, cap=None)["hash"])
 
+    def test_small_payment_limit_is_bounded_by_available_change(self):
+        request = {"id": self.issue("0.92")["id"], "key": self.OTHER}
+        self.call("start", **request, **dict(self.START, total="1.04"))
+        self.assert_error(400, "prepare", **request, cap="0.15")
+        draft = self.call("prepare", **request, cap="0.12")
+        self.assertEqual(draft["cost"], "0.12")
+        self.assertEqual(self.service.sessions[self.OTHER].cap, "0.12")
+
     def test_bad_inputs_and_mutation_attempts_do_not_reach_engine(self):
         self.assert_error(404, "other")
         self.assert_error(400, "start", key="not-a-session", **self.START)
-        for invalid in (dict(publicKey=None), dict(funded=1), dict(total="34"), dict(total="35.15")):
+        for invalid in (dict(publicKey=None), dict(funded=1), dict(total="34"), dict(existing=1),
+                        dict(existing=True, funded=True)):
             self.assert_error(400, "start", key=self.OTHER, **dict(self.START, **invalid))
         for value in [None, "NaN", "1e2", "1.111", "0", "51", 35]:
             self.assert_error(400, "issue", merchant=self.MERCHANT, amount=value)

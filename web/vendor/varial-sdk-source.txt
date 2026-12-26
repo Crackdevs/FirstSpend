@@ -1,0 +1,24 @@
+Unmodified browser build of @stellar/varial-sdk 7.0.0 (Apache-2.0).
+The local Testnet checkout uses it for the optional Varial extension.
+The public replay and volunteer study do not include this library.
+
+Publisher and upstream
+Stellar Development Foundation
+https://github.com/stellar/freighter
+https://registry.npmjs.org/@stellar/varial-sdk/-/varial-sdk-7.0.0.tgz
+
+npm tarball integrity
+sha512-lF56k2v1TjfARsdpJdCO5pP70lW2SSsm6VupbWFV6vHNy7bi9sOFWXvn30B+AvUqqpFiXTHwRaVQWXt+dR9XXA==
+
+File mappings and SHA-256 checksums
+package/build/index.min.js -> varial-sdk.min.js
+13b83ece9af439c4cd8eef69e6a0ce41ca3ec386ef588312aa433a897a2dc73c
+package/NOTICE.md -> NOTICE-varial-sdk.md
+873369f725d9c6f4502b13e2eb488e50817cacb5ff441a4c1323ec330f996e32
+https://www.apache.org/licenses/LICENSE-2.0.txt -> LICENSE-varial-sdk.txt
+cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+
+The npm metadata declares the license. The tarball provides its NOTICE
+with bundled third-party terms, but no standalone Apache license file.
+The optional source map is available in package/build/index.min.js.map.
+Varial keeps the legacy browser global freighterApi for compatibility.

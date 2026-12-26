@@ -34,6 +34,17 @@ def public_replay():
     if proof.get("small"):
         replay["small"] = proof["small"]["attempts"][-1]["receipt"]
         replay["smallOrigin"] = proof["small"].get("claimOrigin")
+    exercise = json.loads((ROOT / "docs/wallet-proof.json").read_text(encoding="utf8"))
+    first, again = exercise["payments"]
+    recovered = exercise["recovery"]
+    if (exercise["network"] != "stellar:testnet" or not first["receipt"]["success"]
+            or not again["receipt"]["success"] or recovered["recovery"] != "reclaimed"
+            or first["info"]["buyer"] != again["info"]["buyer"] or not again["info"]["hasLine"]):
+        raise ValueError("The wallet replay needs two payments and a sender recovery.")
+    replay["wallet"] = dict(opening=exercise["opening"], first=first["receipt"],
+                            again=again["receipt"], payout=first["source"]["hash"],
+                            returned=dict(hash=recovered["reclaimHash"], success=True,
+                                          ledger=recovered["reclaimLedger"]))
     return "const DEMO = " + json.dumps(replay, indent=2) + ";\n"
 
 
@@ -48,7 +59,8 @@ def page():
         licenses.append(f"<!-- {font} font license\n{license_text}\n-->\n")
     html = html.replace('="mark.svg"', '="' + embed("mark.svg", "image/svg+xml") + '"')
     html = html.replace('<link rel="stylesheet" href="style.css">', "<style>" + css + "</style>")
-    for path in ("vendor/stellar-sdk.min.js", "verify.js", "wallet.js"):
+    for path in ("vendor/stellar-sdk.min.js", "vendor/varial-sdk.min.js", "connected.js",
+                 "verify.js", "wallet.js"):
         html = html.replace(f'<script src="{path}"></script>', "")
     for path in ("record.js", "demo.js", "app.js"):
         code = (WEB / path).read_text(encoding="utf-8-sig")

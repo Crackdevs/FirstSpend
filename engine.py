@@ -12,6 +12,8 @@ from stellar_sdk import (
     TransactionBuilder, TransactionEnvelope, xdr,
 )
 from stellar_sdk.exceptions import BadSignatureError
+from claims import validate_claim
+from reserves import ceiling, snapshot, target
 
 HORIZON = "https://horizon-testnet.stellar.org"
 FAUCET = "https://friendbot.stellar.org/"
@@ -64,8 +66,10 @@ def _validate(order, p, cap):
     if p["funded"] or remaining == 0:
         _require(cap is None, "This payment needs no conversion.")
     else:
-        _require(remaining > D("0.15"), "Leave at least 0.16 DEMO for the conversion or pay exactly.")
-        _require(cap in ("0.10", "0.15"), "Choose a supported conversion limit.")
+        _require(cap == ceiling(remaining) or (cap == "0.10" and remaining > D("0.15")),
+                 "The conversion limit must fit the change on this invoice.")
+    _require(not p.get("hasLine") or (p.get("existing") and p["funded"]),
+             "Invalid existing trustline.")
 
 
 class Horizon:
@@ -152,6 +156,14 @@ class Market:
         self.public = dict(issuer=self.issuer.public_key, shop=self._shop.public_key, maker=self._maker.public_key)
         self.asset = Asset("DEMO", self.issuer.public_key)
         self.ready = False
+        self.sponsors = {}
+
+    def sponsor_for(self, buyer):
+        # A returning Testnet buyer can reuse its fee account within this server run.
+        with self.lock:
+            if buyer not in self.sponsors:
+                self.sponsors[buyer] = Keypair.random()
+            return self.sponsors[buyer]
 
     def ensure(self, net):
         # Called only while the issuer lock is held. One account funds all buyer setups.
@@ -183,9 +195,14 @@ class Market:
             owner = self.source.public_key
             account = net.get("/accounts/" + owner)
             b = _builder(owner, account["sequence"], int(time.time()) + MAX_AGE)
-            b.append_create_account_op(p["buyer"], "1.6" if p["funded"] else "1")
-            # Each buyer gets a dedicated sponsor, so payment sequence numbers are independent.
-            b.append_create_account_op(p["sponsor"], "5")
+            if not p.get("existing"):
+                b.append_create_account_op(p["buyer"], "1.6" if p["funded"] else "1")
+            previous = p.get("existing") and net.get("/accounts/" + p["sponsor"], optional=True)
+            if not previous:
+                b.append_create_account_op(p["sponsor"], "5")
+            elif p["external"]:
+                # No account setup or new claim required. This session has no setup hash.
+                return {"hash": None}
             keys = [self.source]
             if not p["external"]:
                 b.append_create_claimable_balance_op(self.asset, p["total"], [Claimant(p["buyer"])],
@@ -206,29 +223,33 @@ def _payment(order, p, cap, sequence, expires):
     """Build the unsigned transaction from the immutable order, buyer facts and chosen cap."""
     _validate(order, p, cap)
     _require(type(expires) is int and 0 < expires <= order["expires"], "Invalid transaction expiry.")
+    if "reclaimAt" in p:
+        _require(expires < p["reclaimAt"], "The sender's recovery window overlaps the quote.")
     user = p["buyer"]
     asset = Asset("DEMO", p["issuer"])
     b = _builder(p["sponsor"], sequence, expires).add_hash_memo(order_digest(order))
     if not p["funded"]:
         b.append_begin_sponsoring_future_reserves_op(user)
-    b.append_change_trust_op(asset, source=user)
+    if not p.get("hasLine"):
+        b.append_change_trust_op(asset, source=user)
     if not p["funded"]:
         b.append_end_sponsoring_future_reserves_op(source=user)
     b.append_claim_claimable_balance_op(p["claim"], source=user)
     b.append_payment_op(p["shop"], asset, order["amount"], source=user)
-    if order["amount"] == p["total"]:
+    if order["amount"] == p["total"] and not p.get("hasLine"):
         b.append_change_trust_op(asset, limit="0", source=user)
     elif cap is not None:
-        b.append_path_payment_strict_receive_op(user, asset, cap, XLM, "0.6", [], source=user)
+        b.append_path_payment_strict_receive_op(user, asset, cap, XLM, f"{target(p, order):.7f}", [], source=user)
         b.append_revoke_trustline_sponsorship_op(user, asset)
     return b.build()
 
 
-def _conversion(path, p):
+def _conversion(path, p, quantity):
     """Sum the actual DEMO taken by direct-path offers, never the estimate or cap."""
     last = path["last"]
+    expected = int(quantity * 10_000_000)
     _require(last["destination"] == p["buyer"] and last["asset"] == "native"
-             and int(last["amount"]) == 6_000_000, "Incorrect XLM credit.")
+             and int(last["amount"]) == expected, "Incorrect XLM credit.")
     spent = received = 0
     demo = {"credit_alphanum4": {"asset_code": "DEMO", "issuer": p["issuer"]}}
     for offer in path["offers"]:
@@ -237,7 +258,7 @@ def _conversion(path, p):
                  "Wrong asset in direct conversion.")
         spent += int(fill["amount_bought"])
         received += int(fill["amount_sold"])
-    _require(received == 6_000_000 and spent > 0, "Incomplete conversion.")
+    _require(received == expected and spent > 0, "Incomplete conversion.")
     return D(spent) / 10_000_000
 
 
@@ -257,7 +278,7 @@ def _outcome(row, p, order, cap, count):
         _require(claimed and paid, "Missing payment or claim result.")
         code = "tx_success"
         if cap is not None:
-            cost = _conversion(ops[5]["path_payment_strict_receive"]["success"], p)
+            cost = _conversion(ops[5]["path_payment_strict_receive"]["success"], p, target(p, order))
             _require(cost <= D(cap), "Conversion exceeded the signed limit.")
     elif claimed and paid and any(op.get("path_payment_strict_receive") == "over_sendmax" for op in ops):
         code = "op_over_source_max"
@@ -271,8 +292,8 @@ def _outcome(row, p, order, cap, count):
     # Only a claim which actually succeeded inside a rolled-back attempt is known to survive.
     invoice = D(order["amount"]) if success else D(0)
     change = D(p["total"]) - invoice - cost if success else D(0)
-    # These are the effects in the controlled wallet starting state, not a current balance lookup.
-    xlm = D("1.6") if p["funded"] or cost else D(1)
+    # Projected from the preflight snapshot, never a live wallet balance.
+    xlm = D(p.get("openingXlm", "1.6" if p["funded"] else "1")) + (target(p, order) if cost else 0)
     return dict(hash=row["hash"], ledger=int(row["ledger"]), success=success,
                 claimAvailable=claimed and not success, buyerTokens=f"{change:.7f}",
                 buyerXlm=f"{xlm:.7f}", shopTokens=f"{invoice:.7f}", sponsoring=0,
@@ -298,32 +319,49 @@ def inspect_payment(order, info, prepared, cap, *, net=None):
 
 
 class Engine:
-    def __init__(self, buyer_hex: str, funded=False, total="50.00", external=False):
+    def __init__(self, buyer_hex: str, funded=False, total="50.00", external=False, existing=False):
         _require(type(funded) is bool and type(external) is bool, "Invalid wallet options.")
         amount(total)
         self._buyer = Keypair.from_raw_ed25519_public_key(_hex(buyer_hex, 64))
-        self._sponsor = Keypair.random()
+        _require(type(existing) is bool and not (existing and funded), "Use automatic reserve detection.")
+        self._sponsor = _MARKET.sponsor_for(self._buyer.public_key) if existing else Keypair.random()
         self._pub = dict(environment(), buyer=self._buyer.public_key, sponsor=self._sponsor.public_key,
-                         funded=funded, external=external, total=total, claim=None, network="stellar:testnet")
+                         funded=funded, external=external, existing=existing, total=total,
+                         claim=None, network="stellar:testnet")
         self._net = Horizon()
         self._draft = self._sent = self._result = None
         self._started = False
 
     def _check_claim(self, row, claim):
-        _require(row and row["asset"] == f"DEMO:{self._pub['issuer']}" and D(row["amount"]) == D(self._pub["total"])
-                 and row["claimants"] == [{"destination": self._pub["buyer"],
-                                            "predicate": {"unconditional": True}}] and row["id"] == claim,
-                 "Expected an unconditional payout for this buyer, amount and DEMO issuer.")
+        details = validate_claim(row, self._pub, claim)
+        if self._pub.get("claim"):
+            _require(all(details.get(k) == self._pub.get(k) for k in ("reclaimer", "reclaimAt")),
+                     "Payout conditions changed. Check the claim again.")
+        return details
+
+    def _profile(self, account):
+        p = self._pub
+        _require(account and account["account_id"] == p["buyer"] and
+                 p["buyer"] not in (p["shop"], p["issuer"], p["sponsor"], p["maker"]),
+                 "Select a funded Stellar Testnet account distinct from the demo accounts.")
+        weights = {s["key"]: s["weight"] for s in account["signers"]}
+        _require(weights.get(p["buyer"], 0) >= max(1, account["thresholds"]["med_threshold"]),
+                 "Use an account whose main key can approve a payment on its own.")
+        ledger = self._net.get("/ledgers", order="desc", limit=1)["_embedded"]["records"][0]
+        return snapshot(account, p["issuer"], ledger["base_reserve_in_stroops"])
 
     def setup(self):
         p = self._pub
-        if p.get("origin"):
+        if "origin" in p:
             return dict(p)
         _require(not self._started, "Start a fresh checkout to create a new wallet.")
         self._started = True
         try:
-            _require(self._net.get("/accounts/" + p["buyer"], optional=True) is None,
-                     "Use a fresh disposable buyer key.")
+            account = self._net.get("/accounts/" + p["buyer"], optional=True)
+            if p["existing"]:
+                p.update(self._profile(account))
+            else:
+                _require(account is None, "Use a fresh disposable buyer key.")
             row = _MARKET.open(self._net, p)
             if not p["external"]:
                 claim = creation_id(row)
@@ -336,10 +374,10 @@ class Engine:
 
     def attach(self, claim):
         p = self._pub
-        _require(p["external"] and p.get("origin") and (not p["claim"] or p["claim"] == claim),
+        _require(p["external"] and "origin" in p and (not p["claim"] or p["claim"] == claim),
                  "Use a fresh external payout session.")
         _require(isinstance(claim, str) and CLAIM_ID.fullmatch(claim), "Invalid claim ID.")
-        self._check_claim(self._net.get("/claimable_balances/" + claim, optional=True), claim)
+        p.update(self._check_claim(self._net.get("/claimable_balances/" + claim, optional=True), claim))
         p["claim"] = claim
         return dict(p)
 
@@ -353,15 +391,15 @@ class Engine:
     def _claim(self):
         return self._net.get("/claimable_balances/" + self._pub["claim"], optional=True)
 
-    def _route(self):
+    def _route(self, quantity):
         issuer = self._pub["issuer"]
         paths = self._net.get("/paths/strict-receive", source_assets=f"DEMO:{issuer}",
-                              destination_asset_type="native", destination_amount="0.6000000")
+                              destination_asset_type="native", destination_amount=f"{quantity:.7f}")
         prices = [D(r["source_amount"]) for r in paths["_embedded"]["records"]
                   if r.get("path") == [] and r.get("source_asset_code") == "DEMO"
                   and r.get("source_asset_issuer") == issuer and r.get("destination_asset_type") == "native"
-                  and D(r["destination_amount"]) == D("0.6") and D(r["source_amount"]) > 0]
-        _require(prices, "No direct route for 0.60 XLM. No payment was submitted. Try again later.")
+                  and D(r["destination_amount"]) == quantity and D(r["source_amount"]) > 0]
+        _require(prices, "No direct route for the required XLM. No payment was submitted. Try again later.")
         return f"{min(prices):.7f}"
 
     def prepare(self, order, cap=None):
@@ -377,22 +415,41 @@ class Engine:
             line = self._line(shop)
             _require(line and line["is_authorized"] and D(line["limit"]) - D(line["balance"])
                      - D(line["buying_liabilities"]) >= D(order["amount"]), "The shop cannot receive this invoice.")
-            _require(self._line(buyer) is None, "The buyer already has a trustline. Use a new session.")
-            cost = self._route() if cap is not None else "0.00"
-            _require(D(cost) <= D("0.15"), "The route costs more than 0.15 DEMO. No payment was submitted.")
-            _require(cap != "0.10" or D(cost) > D("0.10"), "At this price the rejection test would pay the bill.")
+            if p.get("existing"):
+                _require(all(p[k] == v for k, v in self._profile(buyer).items()),
+                         "Wallet balances changed. Reconnect the wallet for a fresh reserve check.")
+            held = self._line(buyer)
+            if p.get("hasLine"):
+                _require(held and held["is_authorized"] and D(held["limit"]) - D(held["balance"])
+                         - D(held["buying_liabilities"]) >= D(p["total"]),
+                         "Your existing trustline cannot receive the full payout.")
+            else:
+                _require(held is None, "The buyer already has a trustline. Use a new session.")
+            quantity = target(p, order)
+            cost = self._route(quantity) if cap is not None else "0.00"
+            remaining = D(p["total"]) - D(order["amount"])
+            _require(D(cost) <= D(ceiling(remaining)),
+                     f"The reserve costs {D(cost):f} DEMO, above the {ceiling(remaining)} available limit. "
+                     "No payment was submitted. Use an exact payout or fund the wallet first.")
+            if cap == "0.10" and remaining > D("0.15"):
+                _require(D(cost) > D("0.10"), "At this price the rejection test would pay the bill.")
         except (requests.RequestException, KeyError) as error:
             raise ValueError("Could not verify Testnet balances or price. Request a new quote.") from error
         now = int(time.time())
-        expires = min(now + MAX_AGE, order["expires"])
-        _require(expires > now, "Invoice expired.")
+        expires = min(now + MAX_AGE, order["expires"], p.get("reclaimAt", order["expires"]+1)-1)
+        _require(expires > now, "The invoice or payout window has closed.")
         tx = _payment(order, p, cap, sponsor["sequence"], expires)
-        q = dict(hash=tx.hash_hex(), xdr=tx.to_xdr(), expires=expires, cost=cost,
+        q = dict(hash=tx.hash_hex(), xdr=tx.to_xdr(), expires=expires, cost=cost, xlm=f"{quantity:.7f}",
                  operations=[type(op).__name__ for op in tx.transaction.operations])
         self._draft = dict(order), q.copy(), cap
         return q
 
-    def submit(self, signature_hex: str):
+    def clear_unapplied(self, hashes):
+        """The order journal has proved these transactions cannot settle."""
+        if self._sent and self._sent[1]["hash"] in hashes:
+            self._sent = None
+
+    def submit(self, signature_hex: str, *, before_broadcast=None):
         if self._sent:
             raise Pending("The payment was sent. Check its status by hash.")
         _require(self._draft is not None, "Request a new quote before signing.")
@@ -407,6 +464,8 @@ class Engine:
             raise ValueError("Buyer signature does not match this quote.") from error
         tx.signatures.append(DecoratedSignature(self._buyer.signature_hint(), signature))
         tx.sign(self._sponsor)
+        if before_broadcast:
+            before_broadcast()
         self._sent, self._draft, self._result = self._draft, None, None
         try:
             self._net.post(tx)

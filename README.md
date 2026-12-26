@@ -1,12 +1,14 @@
 # FirstSpend
 
-**Spend it while it’s pending.** Pay a shop straight from a pending Stellar payout, even when the wallet has no spare XLM for a new trustline. The buyer reviews one transaction per attempt. If the conversion exceeds the signed limit, the shop gets zero and the claim survives.
+**Spend it while it’s pending.** Two bills cost 35 DEMO each. You have 50 waiting to be claimed and zero available to spend. FirstSpend pays the selected bill from that payout in one Stellar transaction. If the reserve conversion exceeds your limit, the shop gets zero and the claim rolls back.
 
 [![FirstSpend illustrated Testnet walkthrough](docs/cover.png)](docs/FirstSpend.mp4)
 
 [Try the interactive replay](https://crackdevs.github.io/FirstSpend/) · [Watch the 58-second walkthrough](https://crackdevs.github.io/FirstSpend/FirstSpend.mp4) · [Open the evidence](docs/proof-v2.json) · [Get the single-file replay](https://github.com/Crackdevs/FirstSpend/raw/refs/heads/main/FirstSpend.html)
 
 Built for **Stellar Hacks Full Orbit**. The merchant is fictional. All transactions in this demo use disposable Stellar Testnet accounts and a valueless asset called DEMO. The silent video illustrates a verified run.
+
+**Try it in a minute.** [Replay the failed attempt](https://crackdevs.github.io/FirstSpend/), review the new limit and pay. Look at the two merchant invoices. Then choose **See Testnet proof → Check against Stellar**. On the [Receipts page](https://crackdevs.github.io/FirstSpend/#receipts), open **Inspect the three outcomes** to follow a returning wallet through a small purchase, a second purchase and a sender recovery. These are team tests.
 
 [Try the two-minute checkout study](https://crackdevs.github.io/FirstSpend/test/) · [Study method and privacy](docs/study/README.md). The study uses a recorded payment and lets you decide whether to share your answers.
 
@@ -47,13 +49,27 @@ python run.py --check-ledger
 python run.py --test
 ```
 
-The first command is read-only. [evidence.py](evidence.py) reads the archived terms and checks payout creation, the signed invoice commitment, claim identity and transaction outcomes against Horizon. Testnet history can expire. The second command runs the offline suite. Node 22 or newer is needed for the additional cross-SDK and wallet tests. See [testing and evidence](docs/ENGINEERING.md) for seven browser journeys and recapture instructions.
+The first command is read-only. [evidence.py](evidence.py) reads the archived terms and checks payout creation, the signed invoice commitment, claim identity and transaction outcomes against Horizon. Testnet history can expire. The second command runs the offline suite. Node 22 or newer is needed for the additional cross-SDK and wallet tests. See [testing and evidence](docs/ENGINEERING.md) for ten browser journeys and recapture instructions.
+
+## An existing wallet and a returnable payout
+
+We created a disposable Testnet account with 1.15 XLM before starting checkout. Separate accounts issued 1.04 DEMO claims with timed recovery. The same buyer and fee sponsor handled both purchases. [Read the public evidence](docs/wallet-proof.json) or run `python run.py --check-wallet` for a read-only verification.
+
+| Testnet record | What happened |
+|---|---|
+| [First purchase · 6443480](https://horizon-testnet.stellar.org/transactions/e2eb5cf10280e64a5b36f7b2c7dbb4fc4793a5a1506273e949914f6e44c5d0bd) | The wallet had 0.15 XLM available. The shop received 0.96 DEMO. Buying the missing 0.35 XLM cost 0.07 DEMO under a signed 0.08 limit. The buyer retained 0.01 DEMO. |
+| [Next purchase · 6443483](https://horizon-testnet.stellar.org/transactions/9733685d5d01e910976c7d0e64271e41fae55de1e0581d4abeedc6810c976771) | A new payout paid the full 1.04 bill. The buyer kept the existing trustline and purchased no additional XLM. |
+| [Sender recovered · 6443498](https://horizon-testnet.stellar.org/transactions/e9d4d8d93245e32fbd18362cb9c2422a72c210ea5913f177d6cececcb7a502a9) | We let a third quote expire. The sender recovered the payout. The app declined a new quote and the order stayed unpaid in the local journal. |
+
+[exercise.py](exercise.py) checks each draft using the browser verifier in Node. A separate SDK key signed on Testnet. For a fresh run use `python exercise.py --run my-test.json` in the project Python environment with Node 22+ installed. This creates public Testnet transactions and waits for the recovery time. Use a new output filename. The extension adapter was tested with a simulated wallet bridge. We have no independent extension trial or participant results.
+
+**Optional wallet connection.** In the local checkout, select **Connect Varial (Freighter)** with an active, dedicated Testnet account. Use a single signing key and the Testnet network. FirstSpend reads public balances, reserve obligations and selling liabilities. It requests a wallet signature only after review. The demo issuer changes on restart. Only that issuer's DEMO is supported. No secret key input is needed.
 
 ## Bring a separate payout
 
 On a fresh 0.80 invoice, choose **Wallet and payout options → Use an external DEMO payout**. Keep the 1.04 payout size. Create the wallet, then select **Show the sender command**. Run the displayed command in another terminal from this directory. If the launcher installed a virtual environment, use `.venv\Scripts\python.exe` on Windows or `.venv/bin/python` on macOS/Linux in place of `python`. Paste only the resulting claim ID.
 
-[external_payout.py](external_payout.py) uses a separate disposable account, buys DEMO on Testnet and creates its own unconditional claim. It never calls the checkout server. The invoice accepts only this demo issuer, a single unconditional claimant and the chosen amount. The app has no arbitrary-asset or mainnet support.
+[external_payout.py](external_payout.py) uses a separate disposable account and buys DEMO on Testnet. It never calls the checkout server. The buyer must be eligible immediately. The optional second claimant must sponsor the payout and may reclaim only after an absolute deadline. FirstSpend expires the signed quote before that deadline. The sender command uses a 24-hour return condition and drops its key on exit. To actually return a payout, use the exercise above or append `--return-after 60 --reclaim` to the basic command without a previous delay flag and keep the process running. No arbitrary assets or mainnet funds are supported.
 
 ## Who needs this?
 
@@ -67,4 +83,6 @@ The server supplies the demo shop, issuer, temporary reserve sponsor and test of
 
 Run `python export.py` to rebuild the offline checkout from the recorded proof. The single HTML file includes the Cedar Market artwork and both local fonts, [Hanken Grotesk](web/vendor/LICENSE-HankenGrotesk.txt) and [Geist Mono](web/vendor/LICENSE-GeistMono.txt). Neither font requires a network request.
 
-The original project uses the [MIT license](LICENSE). The [bundled Stellar SDK](web/vendor/stellar-sdk-source.txt), the two checkout fonts and the legacy [Inter](web/vendor/LICENSE-Inter.txt) font retain their own licenses.
+The [matched comparison](docs/COMPARISON.md) covers both a split and a batched ordinary wallet route. A wallet that already batches the operations can also get to one buyer signature when funded. We measured transaction structure only.
+
+The original project uses the [MIT license](LICENSE). The [bundled Stellar SDK](web/vendor/stellar-sdk-source.txt), [Varial SDK](web/vendor/varial-sdk-source.txt), the two checkout fonts and the legacy [Inter](web/vendor/LICENSE-Inter.txt) font retain their own licenses.

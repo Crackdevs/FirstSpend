@@ -149,7 +149,8 @@ function problem(error) {
     stage(
       intro('Checkout paused.', message) +
         primary('refresh', 'Return to invoice') +
-        under(button('history', 'View payment history')),
+        under(button('history', 'View payment history')) +
+        (buyer && !get(pendingKey(active.id)) ? under(button('forget', 'Use another wallet')) : ''),
     );
   } else dialog('One more thing', `<p>${message}</p>` + primary('close', 'Go back'));
 }
@@ -361,18 +362,20 @@ function terms() {
       (quote ? infoLine('Transaction hash', quote.hash) : '') +
       `<p>Only valueless Testnet tokens move. The server provides the shop, issuer, test offer and fee sponsor. The buyer signs in this browser.</p>` +
       (buyer && !get(pendingKey(active.id))
-        ? button('forget', 'Remove disposable wallet', 'quiet')
+        ? button('forget', buyer.info.existing ? 'Use another wallet' : 'Remove disposable wallet', 'quiet')
         : ''),
   );
 }
 function conversion() {
   const price = quote?.cost || '0.12';
+  const amount = num(quote?.xlm || '0.60');
+  const reserve = Math.min(Number(amount), 0.50);
   dialog(
     'Where does the ' + num(price) + ' go?',
-    `<p>${units(price)} buys 0.60 XLM for your wallet at this Testnet quote. The sponsor pays the separate network fee.</p><hr>` +
-      row('Reserved to hold DEMO', '0.50 XLM') +
-      row('Available to use', '0.10 XLM') +
-      `<p>Stellar requires a trustline to hold your change. It ties up 0.50 XLM in this example. The remaining 0.10 XLM is a buffer.</p><p>The demo supplies the offer. Live checkout reads the direct route from Stellar. The conversion is skipped if the buyer has enough XLM or uses the whole payout.</p>` +
+    `<p>${units(price)} buys ${amount} XLM for your wallet. The sponsor pays the network fee separately.</p><hr>` +
+      row('Added to your reserve', num(reserve) + ' XLM') +
+      row('Extra XLM available', num(Number(amount) - reserve) + ' XLM') +
+      `<p>Stellar requires a trustline to keep DEMO in your wallet. This buys the XLM you need to open it.</p><p>The demo supplies the offer. The live checkout checks Stellar’s price. You skip this purchase if you already have the reserve or use the whole payout.</p>` +
       primary('close', 'Back to checkout'),
   );
 }
@@ -381,14 +384,22 @@ function payment(review = false) {
     info = buyer.info,
     invoice = active.amount;
   const converting = cap !== null,
-    test = cap === '0.10';
-  const estimated = Number(info.total) - Number(invoice) - Number(quote.cost),
-    minimum = Number(info.total) - Number(invoice) - Number(cap);
+    test = cap === '0.10' && Number(quote.cost) > 0.1;
+  const xlm = num(quote.xlm || '0.60');
+  const account = info.existing ? stamp('Varial · ' + short(info.buyer)) : '';
+  const deadline = info.reclaimAt
+    ? minor('The sender can take this payout back from ' + timeText(info.reclaimAt) + ' (your time). This quote ends earlier.')
+    : '';
+  // Compare whole stroops so spending the last fraction never displays −0.00.
+  const stroops = value => Math.round(Number(value) * 1e7);
+  const change = stroops(info.total) - stroops(invoice);
+  const estimated = (change - stroops(quote.cost)) / 1e7,
+    minimum = (change - stroops(cap)) / 1e7;
   const previous = latest(active);
   const retry =
     converting && previous?.claim === info.claim && previous.code === 'op_over_source_max' && !test;
   const price = converting
-    ? `<div class="breakdown"><span>${icon('swap')}${button('conversion', 'Buy 0.60 XLM' + icon('info'), 'hint').replace('<button', '<button aria-label="Why buy 0.60 XLM?"')}</span><strong>−${units(quote.cost)}</strong></div>`
+    ? `<div class="breakdown"><span>${icon('swap')}${button('conversion', 'Buy ' + xlm + ' XLM' + icon('info'), 'hint').replace('<button', '<button aria-label="Why buy ' + xlm + ' XLM?"')}</span><strong>−${units(quote.cost)}</strong></div>`
     : '';
   let content;
   if (!review) {
@@ -404,12 +415,14 @@ function payment(review = false) {
       minor(
         converting
           ? `You keep at least <b>${units(minimum)}</b>. The conversion is capped at ${units(cap)}.`
+          : info.hasLine
+            ? 'You already hold this asset. Your existing trustline stays open.'
           : info.funded
             ? 'Your wallet already covers the reserve.'
             : 'You’re using the full payout. No conversion needed.',
       ) +
-      primary('review', 'Review payment') +
-      under(shield + 'If payment fails, your payout stays claimable.');
+      deadline + primary('review', 'Review payment') +
+      under(shield + (info.reclaimAt ? 'A failed payment won’t spend this payout.' : 'If payment fails, your payout stays claimable.'));
     if (!demo && wallet && !wallet.persistent)
       content += minor('Keep this tab open. This browser couldn’t save the disposable signing key.');
   } else {
@@ -432,7 +445,7 @@ function payment(review = false) {
         ? minor('The quote exceeds your limit. The shop should receive zero.')
         : row(converting ? 'Minimum change' : 'You keep', units(minimum), 'total') +
           (converting ? minor(`At this quote you’ll keep ${units(estimated)}.`) : '')) +
-      (demo
+      deadline + (demo
         ? ''
         : `<details><summary>Payment details · ${quote.operations.length} operations</summary>${minor(`Quote expires ${timeText(quote.expires)}. This transaction binds the invoice amount, merchant, asset and expiry.`)}${infoLine('Signed reference', active.id)}${infoLine('Claim', info.claim)}${infoLine('Merchant', active.shop)}${infoLine('Transaction hash', quote.hash)}</details>`) +
       primary(
@@ -441,7 +454,7 @@ function payment(review = false) {
           ? 'Replay payment · ' + units(invoice)
           : test
             ? 'Sign the failure test'
-            : 'Sign & pay ' + units(invoice),
+            : info.existing ? 'Review in Varial · ' + units(invoice) : 'Sign & pay ' + units(invoice),
       ) +
       under(button('back', 'Go back'));
   }
@@ -449,10 +462,11 @@ function payment(review = false) {
     ? ''
     : demo
       ? button('fail', replay + ' Replay the failed attempt', 'side')
-      : converting && Number(quote.cost) > 0.1
+      : converting && cap === '0.15' && Number(quote.cost) > 0.1 &&
+          Math.round(Number(info.total) * 100) - Math.round(Number(invoice) * 100) > 15
         ? button('test', 'Test a lower limit', 'side')
         : '';
-  stage(content, side);
+  stage(account + content, side);
 }
 function rejection(r) {
   const price = r.code === 'op_over_source_max',
@@ -497,10 +511,12 @@ function paid(r) {
         `Cedar Market received ${units(r.invoice)}${retried ? ' from the payout preserved in the earlier attempt' : ''}.`,
       ) +
       row('Payout claimed', units(r.total)) +
-      (r.cap ? row('Converted to 0.60 XLM', units(r.cost)) : '') +
+      (r.cap ? row('Converted to ' + num(r.xlm || '0.60') + ' XLM', units(r.cost)) : '') +
       row('Change in wallet', change, 'total') +
       (r.cap
-        ? minor('Of the 0.60 XLM, 0.50 is reserved and 0.10 is available.')
+        ? minor(Number(r.xlm || '0.60') > 0.5
+              ? 'Of the 0.60 XLM, 0.50 is reserved and 0.10 is available.'
+              : 'The purchased XLM covers the remaining reserve for your trustline.')
         : minor('No conversion was needed.')) +
       primary('history', retried ? 'Compare both attempts' : 'View receipt') +
       under('Claim ' + short(r.claim.slice(8), 6) + ' · Used once'),
@@ -522,78 +538,77 @@ function recorded() {
 function setup() {
   const order = active;
   const preferred =
-    Number(order.amount) > 0.0 && Number(order.amount) <= 0.88
+    Number(order.amount) > 0.0 && Number(order.amount) <= 0.94
       ? '1.04'
-      : Number(order.amount) > 49.84
+      : Number(order.amount) > 49.90
         ? order.amount
         : '50.00';
   stage(
     stamp('Live checkout · Testnet') +
       intro(
-        'Set up a test payout',
-        'Choose a payout for a disposable wallet. You’ll review the payment before you sign.',
+        'Choose a test payout',
+        'Use a disposable wallet or connect an existing Testnet account. You’ll review the payment before signing.',
       ) +
       `<form id="start"><label for="payout">Pending payout</label><div class="amountbox"><input id="payout" inputmode="decimal" autocomplete="off" maxlength="5" value="${preferred}" required><span>DEMO</span></div>
  <div class="inline">${button('exact', 'Match the invoice', 'quiet')}${button('default', 'Use 50 DEMO', 'quiet')}</div>
  <details id="options"><summary>Wallet and payout options</summary>
- <label for="balance">Starting balance</label>
+ <label for="balance">Disposable wallet balance</label>
  <select id="balance"><option value="basic">1.00 XLM · no spare reserve</option><option value="funded">1.60 XLM · reserve covered</option></select>
  <label class="check"><input type="checkbox" id="external">Use an external DEMO payout</label>
- ${minor('Create a separate Testnet claim for this buyer using the supplied command line tool.')}</details>
+ ${minor('Use a matching claim ID from this demo issuer. A separate sender can create one with the supplied command.')}</details>
  <button type="submit" class="primary">Create demo wallet ${arrow}</button></form>` +
+      under(button('connect', icon('wallet') + ' Connect Varial (Freighter)', 'side')) +
       under(`Testnet only · Expires ${timeText(order.expires)}`),
     button('history', 'Payment history', 'side'),
   );
 }
-async function start() {
+async function start(existing = false) {
   const total = asPrice($('payout').value),
-    funded = $('balance').value === 'funded',
+    funded = !existing && $('balance').value === 'funded',
     external = $('external').checked;
   const remainder = Math.round((Number(total) - Number(active.amount)) * 100);
   if (remainder < 0) throw Error('The payout must cover the whole invoice.');
-  if (!funded && remainder && remainder <= 15)
-    throw Error(
-      'Match the invoice, leave at least 0.16 DEMO for the reserve, or choose a funded wallet.',
-    );
   if (!crypto.subtle) throw Error('Open this checkout over HTTPS or localhost to sign in the browser.');
   const id = active.id,
     key = nonce();
   progress(
-    'Opening your wallet.',
-    'Creating a non-exportable browser key and funding disposable Stellar Testnet accounts. This can take a minute.',
+    existing ? 'Connect your Testnet wallet.' : 'Opening your wallet.',
+    existing ? 'Choose the account in Varial. FirstSpend will read its public reserve and trustlines. No payment is signed yet.'
+             : 'Creating a non-exportable browser key and funding disposable Stellar Testnet accounts. This can take a minute.',
     0,
   );
-  const w = await FSWallet.create(key);
+  const w = existing ? await FSConnected.connect() : await FSWallet.create(key);
   let info;
   try {
-    info = await api('start', { id, key, publicKey: w.publicKey, funded, total, external });
+    info = await api('start', { id, key, publicKey: w.publicKey, funded, total, external, existing });
   } catch (e) {
-    await FSWallet.forget(key);
+    if (!existing) await FSWallet.forget(key);
     throw e;
   }
   if (
     firstSpendAddress(w.publicKey) !== info.buyer ||
     info.total !== total ||
-    info.funded !== funded ||
+    Boolean(info.existing) !== existing || info.external !== external ||
+    (!existing && info.funded !== funded) ||
     info.shop !== active.shop ||
     info.issuer !== active.issuer
   )
     throw Error('The wallet or invoice terms changed. Signing stopped.');
   wallet = w;
-  buyer = { key, info };
+  buyer = { key, info, publicKey: w.publicKey, existing };
   if (!save(draftKey(id), buyer, true)) notice('Keep this tab open. Storage is unavailable.');
   if (external) externalForm();
   else await prepare();
 }
 function externalCommand() {
-  return `python external_payout.py --buyer ${buyer.info.buyer} --issuer ${active.issuer} --amount ${buyer.info.total}`;
+  return `python external_payout.py --buyer ${buyer.info.buyer} --issuer ${active.issuer} --amount ${buyer.info.total} --return-after 86400`;
 }
 function externalForm() {
   stage(
-    stamp('Independent sender') +
+    stamp('Separate Testnet sender') +
       intro(
         'Bring a pending payout.',
-        `Create an unconditional ${units(buyer.info.total)} claim for this buyer from another account, then paste the claim ID.`,
+        `Paste the ID of a ${units(buyer.info.total)} payout to ${short(buyer.info.buyer)}. It can include a timed return to the sender.`,
       ) +
       button('command', 'Show the sender command ↗', 'quiet') +
       `<form id="attach"><label for="claim">Stellar claim ID</label><textarea id="claim" rows="3" required spellcheck="false" maxlength="72" placeholder="00000000…"></textarea><button class="primary" type="submit">Check payout ${arrow}</button></form>` +
@@ -609,7 +624,10 @@ async function attach() {
     'Matching the claimant, asset, issuer, amount and release conditions.',
     1,
   );
-  buyer.info = await api('attach', { id: active.id, key: buyer.key, claim });
+  const attached = await api('attach', { id: active.id, key: buyer.key, claim });
+  if (attached.claim !== claim || Object.keys(buyer.info).some(k => k !== 'claim' && buyer.info[k] !== attached[k]))
+    throw Error('Payout details changed. Nothing was signed.');
+  buyer.info = attached;
   save(draftKey(active.id), buyer, true);
   await prepare();
 }
@@ -627,7 +645,8 @@ async function prepare(limit = '0.15', review = false) {
     1,
   );
   const { info, key } = buyer;
-  cap = info.funded || info.total === active.amount ? null : limit;
+  const change = Math.round(Number(info.total) * 100) - Math.round(Number(active.amount) * 100);
+  cap = info.funded || change === 0 ? null : Math.min(change / 100, Number(limit)).toFixed(2);
   quote = null;
   quote = await api('prepare', { id: active.id, key, cap });
   await verify();
@@ -648,14 +667,17 @@ async function approve() {
       ) + primary('fresh', 'Get a fresh quote'),
     );
   progress(
-    'Checking your signature.',
-    'Rebuilding the payment in this browser and verifying the invoice reference, amount and destination.',
+    wallet.existing ? 'Check Varial to sign.' : 'Checking your signature.',
+    wallet.existing ? 'Review the Testnet transaction in your wallet. You can decline the request to stay unpaid.'
+      : 'Rebuilding the payment in this browser and verifying the invoice reference, amount and destination.',
     2,
   );
   const id = active.id,
     hash = quote.hash;
   await verify();
-  const signature = await FSWallet.sign(wallet, hash);
+  const signature = wallet.existing
+    ? await FSConnected.sign(wallet, quote.xdr, hash)
+    : await FSWallet.sign(wallet, hash);
   if (location.hash !== '#pay/' + id) throw Error('Invoice changed. No signature was submitted.');
   if (!save(pendingKey(id), hash))
     throw Error('Local storage is unavailable. We stopped before submitting your payment.');
@@ -697,6 +719,14 @@ async function approve() {
   }
 }
 async function settled(r) {
+  if (r.notSubmitted && r.orderId === active.id) {
+    if (get(pendingKey(active.id)) === r.hash) save(pendingKey(active.id), null);
+    quote = null;
+    return stage(
+      intro('No funds moved.', 'This attempt never settled. Check the invoice for a fresh quote or ask the merchant for a new link.') +
+      primary('refresh', 'Check invoice'),
+    );
+  }
   if (r.orderId !== active.id || r.invoice !== active.amount)
     throw Error('Receipt does not match this invoice.');
   const id = active.id;
@@ -784,7 +814,7 @@ async function loadBuyer(id, turn) {
   }
   // Restore the non-exportable key before reconciliation so a confirmed price
   // rejection during reload can offer its original buyer a safe retry.
-  if (buyer) wallet = await FSWallet.load(buyer.key);
+  if (buyer) wallet = buyer.existing ? FSConnected.resume(buyer.publicKey) : await FSWallet.load(buyer.key);
   if (order.pendingHash || get(pendingKey(id))) return reconcile(order.pendingHash || remembered);
   if (order.status === 'expired')
     return stage(
@@ -814,7 +844,7 @@ async function forget() {
   const ref = buyer;
   if (!ref || get(pendingKey(active.id)))
     throw Error('Resolve pending payments before removing a wallet.');
-  await FSWallet.forget(ref.key);
+  if (!ref.existing) await FSWallet.forget(ref.key);
   save(draftKey(active.id), null, true);
   buyer = wallet = quote = null;
   closeDialog();
@@ -932,7 +962,7 @@ function receiptHistory(o, replayOnly = false) {
   const items = o.attempts
     .map((r, i) => {
       const desc = r.success
-        ? `The shop received ${units(r.invoice)}. The buyer kept ${units(r.buyerTokens)}${r.cap ? ' and converted ' + units(r.cost) + ' into 0.60 XLM' : ''}.`
+        ? `The shop received ${units(r.invoice)}. The buyer kept ${units(r.buyerTokens)}${r.cap ? ' and converted ' + units(r.cost) + ' into ' + num(r.xlm || '0.60') + ' XLM' : ''}.`
         : `The shop received zero.${r.code === 'op_over_source_max' ? ` The conversion exceeded the ${units(r.cap)} limit.` : ''}${r.claimAvailable ? ` The ${units(r.total)} payout was still claimable at this ledger.` : ' Claim availability was not confirmed.'}`;
       return `<section class="timeitem ${r.success ? 'ok' : 'open'}"><b>${i + 1} · ${r.success ? 'Paid' : 'Rolled back'}</b> &nbsp; ${r.ledger}
  <p>${desc}</p>${minor('Claim ' + short(r.claim.slice(8), 6) + ' · Fee paid by sponsor ' + ledgerFee(r))}
@@ -987,6 +1017,12 @@ async function verifyOrder(value) {
       proofLink(hash),
   );
   const result = await api('verify', { id, hash });
+  if (result.notSubmitted && result.orderId === id && result.hash === hash) {
+    if (page === 'merchant') await refreshOrders();
+    return dialog('This attempt never settled',
+      '<p>No funds moved on this attempt. Refresh the invoice to see its current status.</p>' +
+      primary('refresh', 'Refresh status'));
+  }
   if (result.pending)
     return dialog(
       'Still unconfirmed',
@@ -1030,14 +1066,58 @@ function download(order) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
+// Public replay only. No request runs on page load, in the study, or from the signing app.
+const readback = (group) => !research && offline && location.protocol === 'https:'
+  ? `<div class="readback">${button('readback', icon('stellar') + ' Check against Stellar', 'outline', group)}
+      <p class="minor" role="status">Compare the recorded hashes, ledger numbers and outcomes with Testnet.</p></div>`
+  : '';
+async function compareLedger(group) {
+  const box = $('pop').querySelector('.readback');
+  if (!box || research || !offline || location.protocol !== 'https:') return;
+  const results = group === 'returning'
+    ? [DEMO.wallet.first, DEMO.wallet.again, DEMO.wallet.returned]
+    : [DEMO.failed, DEMO.paid];
+  const status = box.querySelector('[role="status"]');
+  status.textContent = 'Reading Stellar Testnet…';
+  const checked = await Promise.all(results.map(async r => {
+    try {
+      if (!hashPattern.test(r.hash)) return 'mismatch';
+      const raw = await fetch(horizon + r.hash, {cache:'no-store', credentials:'omit',
+        referrerPolicy:'no-referrer', redirect:'error', signal:AbortSignal.timeout(12000)});
+      if (!raw.ok) return 'unavailable';
+      const row = await raw.json();
+      return row.hash === r.hash && row.ledger === r.ledger && row.successful === r.success
+        ? 'match' : 'mismatch';
+    } catch { return 'unavailable'; }
+  }));
+  const count = checked.filter(c => c === 'match').length;
+  status.textContent = checked.includes('mismatch') ? 'A record differs. Check the original transactions before relying on this replay.'
+    : count === checked.length ? `All ${count} hashes, ledger numbers and outcomes match Stellar Testnet. The local verifier also checks the signed invoice terms.`
+    : `${count} of ${checked.length} matched. Other records are unavailable. Testnet history may expire.`;
+  status.classList.toggle('ok', count === checked.length);
+}
+function walletProof() {
+  const { first, again, returned, opening, payout } = DEMO.wallet;
+  dialog('One wallet, two purchases.',
+    '<p>We used a disposable account created before checkout. This was a team test using the Stellar SDK.</p>' +
+    '<h3>First purchase</h3><p>The wallet had 0.15 XLM free. It needed another 0.35 XLM to keep change.</p>' +
+    row('Pending payout', units(first.total)) + row('Cedar Market', units(first.shopTokens)) +
+    row('Converted to ' + num(first.xlm) + ' XLM', units(first.cost)) + row('Change', units(first.buyerTokens), 'total') +
+    `<div class="actions">${proofLink(opening, 'Wallet creation')}${proofLink(payout, 'Payout')}${proofLink(first.hash, 'First payment')}</div>` +
+    '<h3>Second purchase</h3><p>The same wallet paid the full payout. Its existing trustline stayed open.</p>' +
+    row('Cedar Market', units(again.shopTokens)) + row('Converted to XLM', units(again.cost)) +
+    proofLink(again.hash, 'Second payment') +
+    '<h3>When the sender took it back</h3><p>A separate payout reached its return time. The sender recovered it. Checkout refused a fresh quote and the local invoice stayed unpaid.</p>' +
+    proofLink(returned.hash, 'Sender recovery') + readback('returning'));
+}
 function showProof() {
   const o = { ...DEMO.story, attempts: [DEMO.failed, DEMO.paid], status: 'paid' };
   dialog(
     'One claim. Two attempts.',
-    receiptHistory(o, true) +
+      readback('attempts') + receiptHistory(o, true) +
       (DEMO.other
         ? `<p>A second ${units(o.amount)} invoice, ${ref(DEMO.other)}, remained unpaid in the local order book when this proof was captured.</p>`
-        : ''),
+          : '') + (research ? '' : under(button('walletProof', 'See the returning wallet test ' + arrow, 'side'))),
   );
 }
 async function receipts() {
@@ -1050,7 +1130,10 @@ async function receipts() {
     ${row('Converted to XLM', units(DEMO.paid.cost))}
     ${row('Change in wallet', units(DEMO.paid.buyerTokens), 'total')}
     ${primary('proof', 'Compare both attempts')}</section>`;
-  const extra = `<section class="paper more-receipts">${DEMO.small ? `<h2>Small payout</h2>
+  const extra = `<section class="paper more-receipts"><h2>Returning wallet</h2>
+    <p>One wallet paid two bills. It bought XLM only on the first purchase. A third payout went back to its sender.</p>
+    ${button('walletProof', 'Inspect the three outcomes' + arrow, 'outline')}<div class="divider"></div>
+    ${DEMO.small ? `<h2>Small payout</h2>
     <p>A separate test account sent 1.04 DEMO. After paying the shop, the wallet used ${units(DEMO.small.cost)} to buy XLM.</p>
     ${row('Cedar Market', units(DEMO.small.shopTokens))}
     ${row('Converted to XLM', units(DEMO.small.cost))}
@@ -1150,17 +1233,26 @@ async function act(key, value) {
       return verifyOrder(value);
     case 'proof':
       return showProof();
+    case 'walletProof':
+      return walletProof();
+    case 'readback':
+      return compareLedger(value);
     case 'save':
       return download(fromCache(value));
     case 'command':
       return dialog(
         'Create an external payout',
-        `<p>In the source folder, run this command in a separate terminal with the project dependencies installed. The sender uses a fresh disposable account and Testnet tokens.</p><pre>${externalCommand()}</pre><p>Paste the resulting claim ID into the checkout. No private key changes hands.</p>` +
+        `<p>Run this command from the project folder with the dependencies installed. A disposable sender creates a Testnet payout with a 24-hour recovery condition.</p><pre>${externalCommand()}</pre><p>Paste the claim ID here. The sender key expires when the command exits. For a live return test, use the recovery exercise in the README.</p>` +
           primary('copy', 'Copy command', externalCommand()),
       );
     case 'conversion':
       return conversion();
+    case 'connect':
+      return start(true);
     case 'forget':
+      if (buyer?.existing) return dialog('Leave this checkout?',
+        '<p>FirstSpend will forget this checkout session. Your Varial account and any unclaimed payout stay in your wallet. Manage site access in Varial.</p>' +
+        primary('remove', 'Leave checkout') + under(button('close', 'Cancel')));
       return dialog(
         'Remove this wallet?',
         `<p>The disposable signing key will be deleted from this browser. You’ll lose access to any unspent test tokens. The invoice history remains.</p>` +
@@ -1182,7 +1274,7 @@ async function act(key, value) {
       if (page !== 'checkout' && quote.expires < now() + 10) return prepare('0.15', true);
       return payment(true);
     case 'back':
-      if (page !== 'checkout' && cap === '0.10') return prepare();
+      if (page !== 'checkout' && cap === '0.10' && Number(quote.cost) > 0.1) return prepare();
       return payment();
     case 'approve':
       return approve();

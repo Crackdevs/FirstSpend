@@ -87,7 +87,8 @@ class BrowserVerifierTests(unittest.TestCase):
             "lengthened expiry": (q, s, dict(order, expires=order['expires'] + 1), cap, raw),
             "expired order": (q, s, dict(order, expires=int(time.time()) - 1), cap, raw),
             "cap": (q, s, order, "0.10", raw),
-            "payout too small": (q, dict(s, total="35.15"), order, cap, raw),
+            "payout too small": (q, dict(s, total="35.11"), order, cap, raw),
+            "wrong reserve": (dict(q, xlm="0.5000000"), *args[1:]),
             "quote too high": (dict(q, cost="0.1500001"), *args[1:]),
             "free quote": (dict(q, cost="0"), *args[1:]),
             "precision": (dict(q, cost="0.12000000"), *args[1:]),
@@ -132,6 +133,11 @@ class BrowserVerifierTests(unittest.TestCase):
                 ops[5].dest_amount = "0.7"
             cases[case] = (dict(q, xdr=tx.to_xdr(), hash=tx.hash_hex()), *args[1:])
         self.verify(cases, False)
+
+    def test_extension_bridge_offline(self):
+        output = subprocess.run(["node", "tests/check_connected.cjs"], cwd=ROOT, capture_output=True,
+                                text=True, timeout=45)
+        self.assertEqual(output.returncode, 0, output.stderr[-600:])
 
     def test_disposable_wallet_offline(self):
         output = subprocess.run(["node", "tests/check_wallet.cjs"], cwd=ROOT, capture_output=True,

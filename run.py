@@ -45,12 +45,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test", action="store_true", help="Run offline tests and exit.")
     parser.add_argument("--check-ledger", action="store_true", help="Verify the order-bound Testnet evidence.")
+    parser.add_argument("--check-wallet", action="store_true", help="Read back the returning buyer and recovery evidence.")
     parser.add_argument("--port", default=18479, type=int)
     args = parser.parse_args()
     if args.test:
         cmd = ["-m", "unittest", "discover", "-s", "tests", "-v"]
     elif args.check_ledger:
         cmd = ["evidence.py"]
+    elif args.check_wallet:
+        cmd = ["exercise.py"]
     else:
         if not 1024 <= args.port <= 65535:
             parser.error("Choose a port between 1024 and 65535.")

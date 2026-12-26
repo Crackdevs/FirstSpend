@@ -1,5 +1,6 @@
 """Testnet transaction templates and complete SDK result XDR using offline Horizon fixtures."""
 
+from decimal import Decimal
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -224,12 +225,37 @@ class Checkout(unittest.TestCase):
         for value in ("", "AA" * 31, None, 1024, "z" * 64):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 Engine(value)
-        for invoice, cap in [("0.00", "0.15"), ("0.001", "0.15"), ("49.85", "0.15"), ("50.00", "0.15"),
+        for invoice, cap in [("0.00", "0.15"), ("0.001", "0.15"), ("49.86", "0.15"), ("50.00", "0.15"),
                              ("35.00", None), ("35.00", "0.14"), ("35.00", 0.15), ("-1", "0.15"),
                              ("Inf", None), ("NaN", None), ("2e1", None), (None, None), (51, None)]:
             with self.subTest(invoice=invoice, cap=cap), self.assertRaises(ValueError):
                 self.engine.prepare(dict(self.order, amount=invoice), cap)
         self.net.get.assert_not_called()
+
+    def test_small_payout_buys_only_the_missing_reserve_and_never_uses_the_bill(self):
+        self.start(total="1.04")
+        self.route.update(destination_amount="0.5000000", source_amount="0.1000000")
+        for bill, limit in [("0.89", "0.15"), ("0.93", "0.11"), ("0.94", "0.10")]:
+            q = self.engine.prepare(dict(self.order, amount=bill), limit)
+            swap = TransactionEnvelope.from_xdr(q["xdr"], NETWORK).transaction.operations[5]
+            self.assertEqual(Decimal(swap.send_max), Decimal(limit))
+            self.assertEqual(q["xlm"], "0.5000000")
+        with self.assertRaisesRegex(ValueError, "above the 0.09"):
+            self.engine.prepare(dict(self.order, amount="0.95"), "0.09")
+        self.net.post.assert_not_called()
+
+    def test_return_deadline_caps_the_signed_time_window(self):
+        cutoff = int(time.time()) + 65
+        payer = Keypair.random().public_key
+        self.claim.update(sponsor=payer)
+        self.claim["claimants"].append({"destination": payer, "predicate": {
+            "not": {"abs_before_epoch": str(cutoff)}}})
+        self.p.update(external=True, reclaimAt=cutoff, reclaimer=payer)
+        draft = self.engine.prepare(self.order, "0.15")
+        self.assertEqual(draft["expires"], cutoff-1)
+        with patch("time.time", return_value=cutoff), self.assertRaisesRegex(ValueError, "expired"):
+            self.engine.submit(self.approve(draft))
+        self.net.post.assert_not_called()
 
     def test_claim_and_line_checks(self):
         for field, other in [("amount", "49"), ("id", "a" * 72), ("asset", "DEMO:" + self.p["shop"]),

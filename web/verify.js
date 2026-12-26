@@ -44,6 +44,25 @@
     return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   }
 
+  function native(value) {
+    insist(typeof value === 'string' && /^\d+\.\d{7}$/.test(value), 'Invalid XLM amount.');
+    return BigInt(value.replace('.', ''));
+  }
+
+  // Derive the destination amount separately from the envelope or quote.
+  function requiredXlm(state, change) {
+    if (!state.existing) {
+      insist(!state.hasLine, 'A disposable account cannot already hold this asset.');
+      return state.funded || change === 0 ? 0n : change <= 15 ? 5000000n : 6000000n;
+    }
+    const base = native(state.baseXlm);
+    const free = native(state.openingXlm) - native(state.minimumXlm) - native(state.sellingXlm);
+    insist(base > 0n && base <= 5000000n && free === native(state.availableXlm) &&
+      typeof state.hasLine === 'boolean' && state.funded === (state.hasLine || free >= base),
+      'The reserve information does not match this account.');
+    return state.funded || change === 0 ? 0n : base - free;
+  }
+
   async function verifyPayment(prepared, state, order, cap) {
     const { Account, Asset, Memo, Networks, Operation, StrKey, TransactionBuilder } = sdk();
     const { xdr, hash, expires, cost } = prepared;
@@ -75,21 +94,32 @@
     const due = cents(invoice);
     const exact = total === due;
     insist(due > 0 && due <= total && total <= 5000, 'Invoice exceeds the supported payout.');
+    const change = total - due;
+    const needed = requiredXlm(state, change);
+    if (prepared.xlm !== undefined || state.existing)
+      insist(native(prepared.xlm) === needed, 'The amount of XLM changed.');
     if (funded || exact) {
       insist(cap === null && units(cost) === 0, 'This payment must never convert DEMO to XLM.');
     } else {
-      insist(cap === '0.15' || cap === '0.10', 'Unexpected conversion ceiling.');
-      insist(total - due > 15, 'Insufficient change to cover the conversion.');
+      const maximum = Math.min(15, change);
+      const deliberate = cap === '0.10' && change > 15;
+      insist(deliberate || cap === (maximum / 100).toFixed(2), 'Unexpected conversion ceiling.');
       // The quote is informational. The signed sendMax bounds the actual cost.
       const price = units(cost);
-      insist(price > 0 && price <= units('0.15'), 'The quote is outside the checkout limit.');
+      insist(price > 0 && price <= maximum * 100000, 'The quote is outside the checkout limit.');
       insist(
-        cap !== '0.10' || price > units(cap),
+        !deliberate || price > units(cap),
         'The current quote fits this test limit. A payment could go through.'
       );
     }
 
     const now = Math.floor(Date.now() / 1000);
+    if (state.reclaimAt !== undefined || state.reclaimer !== undefined) {
+      insist(state.external === true && Number.isSafeInteger(state.reclaimAt) &&
+        expires < state.reclaimAt && state.reclaimer !== buyer &&
+        StrKey.isValidEd25519PublicKey(state.reclaimer),
+        'The payment could overlap the sender’s recovery window.');
+    }
     insist(
       Number.isSafeInteger(expires) &&
         expires > now &&
@@ -133,13 +163,13 @@
     const asset = new Asset('DEMO', issuer);
     if (!funded)
       builder.addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: buyer }));
-    builder.addOperation(Operation.changeTrust({ asset, source: buyer }));
+    if (!state.hasLine) builder.addOperation(Operation.changeTrust({ asset, source: buyer }));
     if (!funded) builder.addOperation(Operation.endSponsoringFutureReserves({ source: buyer }));
     builder.addOperation(Operation.claimClaimableBalance({ balanceId: claim, source: buyer }));
     builder.addOperation(
       Operation.payment({ destination: shop, asset, amount: invoice, source: buyer })
     );
-    if (exact) {
+    if (exact && !state.hasLine) {
       builder.addOperation(Operation.changeTrust({ asset, limit: '0', source: buyer }));
     } else if (!funded) {
       builder.addOperation(
@@ -148,7 +178,7 @@
           sendMax: cap,
           destination: buyer,
           destAsset: Asset.native(),
-          destAmount: '0.6',
+          destAmount: '0.' + String(needed).padStart(7, '0'),
           path: [],
           source: buyer,
         })

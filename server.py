@@ -16,6 +16,7 @@ import qrcode
 from qrcode.image.svg import SvgPathFillImage
 
 from engine import Engine, Pending, environment, inspect_payment
+from reserves import ceiling, target
 from orders import ClientError, DEFAULT_DB, Orders, check
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -25,7 +26,7 @@ ASSETS = {
     "cedar.svg": "image/svg+xml", "vendor/Inter.woff2": "font/woff2",
     **{name: "text/javascript" for name in (
         "app.js", "record.js", "verify.js", "demo.js", "wallet.js",
-        "vendor/stellar-sdk.min.js",
+        "vendor/stellar-sdk.min.js", "vendor/varial-sdk.min.js", "connected.js",
     )},
 }
 TOKEN = re.compile(r"[0-9a-f]{64}")
@@ -68,7 +69,8 @@ def decorate(order, context, receipt):
     if receipt.get("hash") != context["prepared"]["hash"]:
         raise Pending("Waiting for the original transaction.")
     info = context["info"]
-    return {**receipt, "invoice": order["amount"], "orderId": order["id"], "cap": context["cap"],
+    extras = ({"xlm": f"{target(info, order):.7f}"} if "xlm" in context["prepared"] else {})
+    return {**receipt, **extras, "invoice": order["amount"], "orderId": order["id"], "cap": context["cap"],
             "funded": info["funded"], "total": info["total"], "claim": info["claim"],
             "buyer": info["buyer"], "quotedCost": context["prepared"]["cost"]}
 
@@ -85,12 +87,15 @@ class Checkout:
     cap: str | None = None
 
     def prepare(self, order, cap):
+        if order.get("notSubmitted"):
+            self.engine.clear_unapplied(order["notSubmitted"])
         check(self.info.get("claim"), "Attach your Testnet payout before review.", 409)
         remaining = Decimal(self.info["total"]) - Decimal(order["amount"])
         if self.info["funded"] or remaining == 0:
             check(cap is None, "This payment needs no conversion.")
         else:
-            check(cap in ("0.10", "0.15"), "Select a supported conversion limit.")
+            check(cap == ceiling(remaining) or (cap == "0.10" and remaining > Decimal("0.15")),
+                  "Choose a limit that fits the change on this invoice.")
         if self.draft and self.cap == cap and self.draft["expires"] > time.time() + 15:
             return self.draft
         self.draft = None
@@ -103,10 +108,10 @@ class Checkout:
         signature = data.get("signature")
         check(matches(SIGNATURE, signature), "Invalid signature format.")
         context = {"info": self.info, "prepared": self.draft, "cap": self.cap}
-        book.reserve(order, data["key"], context)
+        book.reserve(order, data["key"], context, staged=True)
         self.draft = None
         try:
-            result = self.engine.submit(signature)
+            result = self.engine.submit(signature, before_broadcast=lambda: book.authorize_broadcast(data["hash"]))
         except ValueError:
             # Engine's ValueError contract means definitely not submitted.
             # A timeout or other unknown result must retain the reservation.
@@ -134,8 +139,9 @@ class Service:
             if key not in self.sessions:
                 check(identity, "Wallet session expired. Inspect any signed hash before starting again.", 410)
                 check(self.wallets_created < MAX_SESSIONS, "Demo wallet limit reached. Restart the server.", 429)
-                public, funded, total, external = identity
-                engine = self.factory(public, funded=funded, total=total, external=external)
+                public, funded, total, external, existing = identity
+                engine = self.factory(public, funded=funded, total=total, external=external,
+                                      **({"existing": True} if existing else {}))
                 self.sessions[key] = Checkout(order["id"], identity, engine)
                 self.wallets_created += 1
             session = self.sessions[key]
@@ -152,11 +158,24 @@ class Service:
                   "No submission recorded for this invoice and hash. Check Stellar before retrying.", 409)
             return None
         context, known = attempt
-        if known and action != "verify":
+        if context is None or (known and action != "verify"):
             return known
         # A merchant verification always fetches the actual ledger transaction.
         # Reconciliation after restart uses the same path without signing keys.
-        result = self.inspect(order, context["info"], context["prepared"], context["cap"])
+        try:
+            result = self.inspect(order, context["info"], context["prepared"], context["cap"])
+        except Pending:
+            if known or context["prepared"]["expires"] >= time.time():
+                raise
+            # A timeout, a missing hash or a wall-clock deadline is never enough.
+            from recovery import unapplied_ledger
+            ledger = unapplied_ledger(order, context)
+            if ledger:
+                self.book.expire_unapplied(order["id"], digest, ledger)
+                current = self.book.attempt(order["id"], digest, key)
+                if current and current[1]:
+                    return current[1]
+            raise
         result = decorate(order, context, result)
         if known:
             check(known == result, "The stored receipt differs from the ledger.", 409)
@@ -196,9 +215,9 @@ class Service:
             total = amount(data.get("total"))
             change = Decimal(total) - Decimal(order["amount"])
             check(change >= 0, "This payout does not cover the invoice.")
-            check(funded or change == 0 or change > Decimal("0.15"),
-                  "For a conversion, leave at least 0.16 DEMO or pay the exact amount.")
-            identity = (public, funded, total, external)
+            existing = data.get("existing", False)
+            check(type(existing) is bool and not (existing and funded), "Invalid account mode.")
+            identity = (public, funded, total, external, existing)
         if action == "submit":
             # The caller may have missed the response and the process may have restarted.
             # Let concurrent requests in a live session queue behind the original submit.

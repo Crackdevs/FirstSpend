@@ -193,6 +193,52 @@ async function run() {
   await firstPage(action('history'));
   assert(words(find(buyer, '#stage')).includes('0.00 DEMO'), 'Exact payment should leave zero change');
   pass('Small payout suggestion and exact payment without conversion');
+
+  async function newBill(price) {
+    const count = all(shop, '#orders .orderItem').length;
+    find(shop, '#due').value = price;
+    await click(shop, '#issue [type="submit"]');
+    await wait(shop, 'Issue ' + price, () => all(shop, '#orders .orderItem').length === count + 1);
+    buyer.src = linkFor(find(shop, '#orders ' + control('share')).dataset.val);
+    await firstPage('#start');
+    due(price);
+    find(buyer, '#payout').value = '1.04';
+  }
+  await newBill('0.94');
+  await click(buyer, '#start [type="submit"]');
+  await firstPage(action('review'));
+  assert(words(find(buyer, '#stage')).includes('0.50 XLM'), 'Unexpected reserve amount');
+  await pay('review');
+  await firstPage(action('approve'));
+  assert(!words(find(buyer, '#stage')).includes('failure test'), '0.10 cap misclassified');
+  await pay('approve');
+  await firstPage(action('history'));
+  assert(words(find(buyer, '#stage')).includes('0.00 DEMO'), 'Change not capped at payout');
+  pass('0.94 bill uses 0.10 remaining and buys only the required reserve');
+
+  await newBill('0.96');
+  await click(buyer, '#options summary');
+  await click(buyer, '#external');
+  await pay('connect');
+  await firstPage('#claim');
+  find(buyer, '#claim').value = '00000000' + 'bc'.repeat(32);
+  await click(buyer, '#attach [type="submit"]');
+  await firstPage(action('review'));
+  assert(words(find(buyer, '#stage')).includes('0.35 XLM'), 'Existing wallet shortfall missing');
+  await pay('review');
+  await firstPage(action('approve'));
+  assert(words(find(buyer, '#stage')).includes('sender can take'), 'Missing sender recovery disclosure');
+  await pay('approve');
+  await firstPage(action('history'));
+  assert(words(find(buyer, '#stage')).includes('0.01 DEMO'), 'Wrong change for connected wallet');
+  pass('Simulated extension signs a bounded, returnable payout for an existing account');
+
+  await newBill('0.97');
+  await click(buyer, '#start [type="submit"]');
+  await firstPage(action('refresh'));
+  assert(!find(buyer, action('approve')) && words(find(buyer, '#stage')).includes('No payment was submitted'),
+    'Unaffordable quote reached signing');
+  pass('Unaffordable conversion stops before approval');
 }
 
 async function finish(result, message) {

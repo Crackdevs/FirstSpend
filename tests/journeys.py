@@ -35,7 +35,7 @@ def address():
 class OfflineBuyer:
     """Public templates and local signature checks, no Testnet connections or co-signing."""
 
-    def __init__(self, sandbox, public, *, funded, total, external):
+    def __init__(self, sandbox, public, *, funded, total, external, existing=False):
         self.sandbox = sandbox
         self.buyer = Keypair.from_raw_ed25519_public_key(bytes.fromhex(public))
         self.info = dict(sandbox.ids, network="stellar:testnet", buyer=self.buyer.public_key,
@@ -43,30 +43,45 @@ class OfflineBuyer:
                          origin=secrets.token_hex(32),
                          claim=None if external else "00000000" + secrets.token_hex(32))
         self.sequence = 100
+        if existing:
+            self.info.update(existing=True, funded=False, openingXlm="1.1500000",
+                             minimumXlm="1.0000000", sellingXlm="0.0000000",
+                             availableXlm="0.1500000", baseXlm="0.5000000", hasLine=False)
 
     def setup(self):
         return dict(self.info)
 
+    def attach(self, claim):
+        self.info.update(claim=claim, reclaimer=address(), reclaimAt=int(time.time())+160)
+        return dict(self.info)
+
     def prepare(self, order, cap):
-        limit = min(int(time.time()) + 250, order["expires"])
+        limit = min(int(time.time()) + 250, order["expires"], self.info.get("reclaimAt", order["expires"])-1)
         self.sequence += 1
         tx = engine._payment(order, self.info, cap, self.sequence, limit)
         self.hash = tx.hash_hex()
         self.cap = cap
         self.order = order
-        return dict(hash=self.hash, xdr=tx.to_xdr(), expires=limit, cost="0.12" if cap else "0.00",
+        self.xlm = engine.target(self.info, order)
+        self.cost = self.xlm * Decimal("0.20")
+        if self.cost > Decimal(self.info["total"]) - Decimal(order["amount"]):
+            raise ValueError("No payment was submitted. Use an exact payout or fund the wallet first.")
+        return dict(hash=self.hash, xdr=tx.to_xdr(), expires=limit, cost=f"{self.cost:.7f}", xlm=f"{self.xlm:.7f}",
                     operations=[type(op).__name__ for op in tx.transaction.operations])
 
-    def submit(self, signature):
+    def submit(self, signature, *, before_broadcast=None):
         self.buyer.verify(bytes.fromhex(self.hash), bytes.fromhex(signature))
-        paid = self.cap != "0.10"
+        if before_broadcast:
+            before_broadcast()
+        paid = self.cap is None or self.cost <= Decimal(self.cap)
         converted = paid and self.cap is not None
-        price = Decimal("0.12" if converted else "0")
+        price = self.cost if converted else Decimal(0)
         shop = Decimal(self.order["amount"]) if paid else Decimal(0)
         change = Decimal(self.info["total"]) - shop - price if paid else Decimal(0)
         result = dict(hash=self.hash, ledger=self.sequence, success=paid, claimAvailable=not paid,
                       buyerTokens=f"{change:.7f}", shopTokens=f"{shop:.7f}", sponsoring=0, fee="700",
-                      buyerXlm="1.6000000" if converted or self.info["funded"] else "1.0000000",
+                      buyerXlm=str(Decimal(self.info.get("openingXlm", "1.6" if self.info["funded"] else "1")) +
+                                   (self.xlm if converted else 0)),
                       cost=f"{price:.7f}", code="tx_success" if paid else "op_over_source_max")
         self.sandbox.results[self.hash] = (self.order["id"], self.info, self.cap, result)
         if not paid:
@@ -97,6 +112,9 @@ class TestHandler(Handler):
         super().send_header(keyword, value)
 
     def do_GET(self):
+        # The mock extension runs only in the isolated offline browser test server.
+        if self.path == "/vendor/varial-sdk.min.js" and self.origin():
+            return self.send_bytes(200, "text/javascript", (TESTS / "wallet_fixture.js").read_bytes())
         files = {"/journeys.html": "text/html; charset=utf-8", "/journeys.js": "text/javascript"}
         if self.path in files and self.origin():
             return self.send_bytes(200, files[self.path], (TESTS / self.path[1:]).read_bytes())
